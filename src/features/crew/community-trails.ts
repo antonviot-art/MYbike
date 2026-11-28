@@ -89,10 +89,11 @@ export function connectCommunityTrails<T extends { segments: TrackPoint[][] }>(p
     for (const fromStart of [false, true]) {
       for (;;) {
         const endpoint = fromStart ? line[0]! : line.at(-1)!;
-        if (nearestMappedPoint(endpoint, mapped)) break;
+        const mappedPoint = nearestMappedPoint(endpoint, mapped);
+        const mappedDistance = mappedPoint ? metersBetween(endpoint, mappedPoint) : Infinity;
         let closest = -1;
         let reversed = false;
-        let gap = 18;
+        let gap = Math.min(18, mappedDistance + 3);
         fragments.forEach(({ line: candidate }, index) => {
           for (const reverse of [false, true]) {
             const join = reverse === fromStart ? candidate[0]! : candidate.at(-1)!;

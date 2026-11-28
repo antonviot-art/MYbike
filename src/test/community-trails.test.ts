@@ -27,3 +27,14 @@ it('joins nearby dashed fragments in both directions and snaps the ends to mappe
   expect([line?.[0]?.[0], line?.at(-1)?.[0]].sort()).toEqual([48, 48.001]);
   expect(connectCommunityTrails([{ segments: [fragments[2]!] }], mapped)).toEqual([]);
 });
+
+it('favors the next dashed fragment when the mapped way is almost as close', () => {
+  const mapped: TrackPoint[][] = [48, 48.000405, 48.00084].map(lat => [[lat, 4.99], [lat, 5.01]]);
+  const segments: TrackPoint[][] = [
+    [[48.00014, 5], [48.00038, 5]],
+    [[48.00043, 5], [48.00070, 5]],
+  ];
+  const paths = connectCommunityTrails([{ segments }], mapped);
+  expect(paths).toHaveLength(1);
+  expect(paths[0]?.segments[0]).toHaveLength(6);
+});
