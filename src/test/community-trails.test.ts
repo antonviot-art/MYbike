@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { unmappedTrails, type TrailBounds } from '@/features/crew/community-trails';
+import { connectCommunityTrails, unmappedTrails, type TrailBounds } from '@/features/crew/community-trails';
 import { metersFromRoute, type TrackPoint } from '@/features/crew/tracks';
 
 it('excludes mapped roads and merges repeated passages within three meters', () => {
@@ -10,4 +10,20 @@ it('excludes mapped roads and merges repeated passages within three meters', () 
   const result = unmappedTrails([{ segments: [...mapped, trail, repeat] }], mapped, bounds);
   expect(result[0]?.segments).toHaveLength(1);
   expect(result[0]?.segments.flat().every(point => metersFromRoute(point, mapped) > 14)).toBe(true);
+});
+
+it('joins nearby dashed fragments in both directions and snaps the ends to mapped ways', () => {
+  const mapped: TrackPoint[][] = [
+    [[48, 4.99], [48, 5.01]], [[48.001, 4.99], [48.001, 5.01]],
+  ];
+  const fragments: TrackPoint[][] = [
+    [[48.00014, 5], [48.00042, 5]],
+    [[48.00086, 5], [48.00054, 5]],
+    [[48.004, 5.004], [48.005, 5.004]],
+  ];
+  const [path] = connectCommunityTrails([{ segments: fragments }], mapped);
+  const line = path?.segments[0];
+  expect(line).toHaveLength(6);
+  expect([line?.[0]?.[0], line?.at(-1)?.[0]].sort()).toEqual([48, 48.001]);
+  expect(connectCommunityTrails([{ segments: [fragments[2]!] }], mapped)).toEqual([]);
 });

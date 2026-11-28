@@ -11,7 +11,7 @@ import { livePilots } from './live-location';
 import { useInitialPosition } from './use-initial-position';
 import type { RoutePreference, SuggestedRide } from './valhalla.server';
 import { toast } from 'sonner';
-import { loadMappedWays, unmappedTrails, type TrailBounds } from './community-trails';
+import { connectCommunityTrails, loadMappedWays, unmappedTrails, type TrailBounds } from './community-trails';
 
 const noPoints: Point[] = [];
 const MapView = lazy(() => import('./map-view'));
@@ -127,7 +127,7 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
   const sharedPaths = useMemo(() => showTrails && trailMap &&
     Math.abs((trailMap.bounds[0] + trailMap.bounds[2]) / 2 - trailLat) < 0.01 &&
     Math.abs((trailMap.bounds[1] + trailMap.bounds[3]) / 2 - trailLng) < 0.015
-    ? unmappedTrails(trailCandidates, trailMap.ways, trailMap.bounds)
+    ? connectCommunityTrails(unmappedTrails(trailCandidates, trailMap.ways, trailMap.bounds), trailMap.ways)
     : [], [showTrails, trailMap, trailCandidates, trailLat, trailLng]);
   const sharedRoutes = records.filter(record => record.kind === 'route');
 

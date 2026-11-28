@@ -60,3 +60,55 @@ export function unmappedTrails<T extends { segments: TrackPoint[][] }>(paths: T[
     return { ...path, segments };
   }).filter(path => path.segments.length);
 }
+
+function nearestMappedPoint(point: TrackPoint, mapped: TrackPoint[][]) {
+  let nearest: TrackPoint | undefined;
+  let distance = 25;
+  const scale = Math.max(0.02, Math.cos(point[0] * Math.PI / 180));
+  for (const way of mapped) for (let index = 1; index < way.length; index++) {
+    const [lat, lng] = way[index - 1]!;
+    const [nextLat, nextLng] = way[index]!;
+    const dy = nextLat - lat;
+    const dx = (nextLng - lng) * scale;
+    const lengthSquared = dx * dx + dy * dy;
+    if (!lengthSquared) continue;
+    const ratio = Math.max(0, Math.min(1, ((point[0] - lat) * dy + (point[1] - lng) * scale * dx) / lengthSquared));
+    const candidate: TrackPoint = [lat + dy * ratio, lng + (nextLng - lng) * ratio];
+    const separation = metersBetween(point, candidate);
+    if (separation < distance) { distance = separation; nearest = candidate; }
+  }
+  return nearest;
+}
+
+export function connectCommunityTrails<T extends { segments: TrackPoint[][] }>(paths: T[], mapped: TrackPoint[][]): T[] {
+  const fragments = paths.flatMap(path => path.segments.filter(line => line.length > 1).map(line => ({ path, line })));
+  const connected: T[] = [];
+  while (fragments.length) {
+    const current = fragments.pop()!;
+    let line = current.line.slice();
+    for (const fromStart of [false, true]) {
+      for (;;) {
+        const endpoint = fromStart ? line[0]! : line.at(-1)!;
+        if (nearestMappedPoint(endpoint, mapped)) break;
+        let closest = -1;
+        let reversed = false;
+        let gap = 18;
+        fragments.forEach(({ line: candidate }, index) => {
+          for (const reverse of [false, true]) {
+            const join = reverse === fromStart ? candidate[0]! : candidate.at(-1)!;
+            const distance = metersBetween(endpoint, join);
+            if (distance < gap) { closest = index; reversed = reverse; gap = distance; }
+          }
+        });
+        if (closest < 0) break;
+        const next = fragments.splice(closest, 1)[0]!.line;
+        const oriented = reversed ? next.slice().reverse() : next;
+        line = fromStart ? [...oriented, ...line] : [...line, ...oriented];
+      }
+    }
+    const start = nearestMappedPoint(line[0]!, mapped);
+    const end = nearestMappedPoint(line.at(-1)!, mapped);
+    if (start && end) connected.push({ ...current.path, segments: [[start, ...line, end]] });
+  }
+  return connected;
+}
