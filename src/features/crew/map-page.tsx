@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ClientOnly, Link } from '@tanstack/react-router';
 import { ArrowRight, Layers, Navigation, Upload, MapPin, Route, LocateFixed, Signpost, Share2, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -11,6 +11,7 @@ import { livePilots } from './live-location';
 import { useInitialPosition } from './use-initial-position';
 import type { RoutePreference, SuggestedRide } from './valhalla.server';
 import { toast } from 'sonner';
+import { loadMappedWays, unmappedTrails, type TrailBounds } from './community-trails';
 
 const noPoints: Point[] = [];
 const MapView = lazy(() => import('./map-view'));
@@ -105,9 +106,29 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
     }),
     ...(routeEnd ? [{ lat: routeEnd[0], lng: routeEnd[1], label: 'Destination', category: 'rasso', color: '#dc2626' }] : []),
   ];
-  const sharedPaths = category === 'all' ? records.filter(record => record.kind === 'ride-track' && record.payload['visibility'] !== 'private' && record.payload['communityTrail'] === true).map(record => ({
-    label: 'Chemin partagé par ' + String(record.payload['pilot'] || 'un pilote'), segments: readSegments(record.payload['segments']),
-  })).filter(path => path.segments.length) : [];
+  const trailCandidates = useMemo(() => records.filter(record => record.kind === 'ride-track' && record.payload['visibility'] === 'public' && record.payload['communityTrail'] === true).map(record => ({
+    label: 'Passage partagé par ' + String(record.payload['pilot'] || 'un pilote'), segments: readSegments(record.payload['segments']), dashed: true,
+  })).filter(path => path.segments.length), [records]);
+  const trailLat = Math.round(viewport.lat * 200) / 200;
+  const trailLng = Math.round(viewport.lng * 200) / 200;
+  const showTrails = locating && category === 'all' && viewport.zoom >= 15 && trailCandidates.length > 0;
+  const [trailMap, setTrailMap] = useState<{ bounds: TrailBounds; ways: Point[][] }>();
+  useEffect(() => {
+    if (!showTrails) return;
+    const controller = new AbortController();
+    const bounds: TrailBounds = [trailLat - 0.014, trailLng - 0.022, trailLat + 0.014, trailLng + 0.022];
+    const timer = window.setTimeout(() => {
+      void loadMappedWays(bounds, controller.signal).then(ways => {
+        if (ways && !controller.signal.aborted) setTrailMap({ bounds, ways });
+      }).catch(() => {});
+    }, 350);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [showTrails, trailLat, trailLng]);
+  const sharedPaths = useMemo(() => showTrails && trailMap &&
+    Math.abs((trailMap.bounds[0] + trailMap.bounds[2]) / 2 - trailLat) < 0.01 &&
+    Math.abs((trailMap.bounds[1] + trailMap.bounds[3]) / 2 - trailLng) < 0.015
+    ? unmappedTrails(trailCandidates, trailMap.ways, trailMap.bounds)
+    : [], [showTrails, trailMap, trailCandidates, trailLat, trailLng]);
   const sharedRoutes = records.filter(record => record.kind === 'route');
 
   useEffect(() => {

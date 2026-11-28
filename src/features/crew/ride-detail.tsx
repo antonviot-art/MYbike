@@ -220,7 +220,7 @@ export function RideDetail({ ride, photos, start, convoy }: {
       {isCircuit && !publicCircuit && <CircuitSession payload={payload} />}
       {isCircuit && !publicCircuit && user?.id === ride.author_id && user && <Button className="justify-self-start" disabled={publishingCircuit || alreadyPublished} onClick={() => void publishCircuit()}>{alreadyPublished ? 'Boucle publiée' : 'Publier la boucle'}</Button>}
       {isCircuit && payload['visibility'] === 'private' && user && user.id === ride.author_id && <>
-        <Button variant="outline" className="justify-self-start" aria-expanded={racing} onClick={() => setRacing(!racing)}><Flag />{racing ? 'Masquer le chrono' : 'Faire la boucle'}</Button>
+        <Button variant="outline" className="justify-self-start" aria-expanded={racing} onClick={() => setRacing(!racing)}><Flag />{racing ? 'Masquer le chrono' : 'Chronométrer cette boucle'}</Button>
         <div hidden={!racing}><CircuitRecorder blocked={following} circuit={ride} onExit={() => setRacing(false)} /></div>
         {readPocketSessions(payload['pocketSessions']).map((session, index) => <CircuitSession key={index} payload={session} />)}
       </>}
@@ -229,7 +229,7 @@ export function RideDetail({ ride, photos, start, convoy }: {
     {publicCircuit && <section className="ride-record grid gap-4">
       <h3 className="text-lg font-semibold">Classement de la boucle</h3>
       <div className="flex flex-wrap gap-2">
-        {user && <Button aria-expanded={racing} onClick={() => setRacing(!racing)}><Flag />{racing ? 'Masquer le chrono' : 'Faire la boucle'}</Button>}
+        {user && <Button aria-expanded={racing} onClick={() => setRacing(!racing)}><Flag />{racing ? 'Masquer le chrono' : 'Chronométrer cette boucle'}</Button>}
         <Button variant="outline" asChild><Link to="/map" search={{ circuit: ride.id }}><MapPin /> Aller à la boucle</Link></Button>
       </div>
       {ranked.length ? <ol className="grid gap-2">{ranked.map((pilot, index) => <li key={pilot.id}>
@@ -241,13 +241,15 @@ export function RideDetail({ ride, photos, start, convoy }: {
     </section>}
     <section className="ride-record grid gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-lg font-semibold">Refaire ce parcours</h3>
+        <h3 className="text-lg font-semibold">{isCircuit ? 'Trace de la boucle' : 'Refaire ce parcours'}</h3>
+        {!isCircuit && <>
         <Button disabled={!segments.length} aria-pressed={following} onClick={() => {
           setError('');
           setPosition(undefined);
           setFollowing(!following);
         }}><LocateFixed /> {following ? 'Arrêter le suivi' : 'Suivre la trace'}</Button>
         <Button disabled={!segments.length} variant="outline" onClick={() => { setFollowing(true); setDashboard(true); setError(''); }}><Maximize /> Compteur et guidage</Button>
+        </>}
       </div>
       <div className="flex flex-wrap gap-2" aria-label="Téléchargements hors connexion">
         <Button size="sm" variant="outline" disabled={!segments.length} onClick={() => downloadRideGpx(title, segments, stops)}><Download /> Trace GPX</Button>

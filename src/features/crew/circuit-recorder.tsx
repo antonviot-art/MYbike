@@ -122,7 +122,7 @@ export function CircuitRecorder({ blocked, onActive, onExit, onCreated, circuit 
   const vehicleName = vehicle ? String(vehicle.payload['name'] ?? 'Moto') : '';
   const sessionVehicle = useRef({ id: '', name: '' });
   const gate = useRef<{ start: TrackPoint; lastCrossing: number; away: boolean; firstLap: TrackPoint[]; loopComplete: boolean; checkpoint: number; previous?: { distance: number; timestamp: number } } | undefined>(undefined);
-  const [delay, setDelay] = useState(10);
+  const [delay, setDelay] = useState(3);
   const [heatMode, setHeatMode] = useState<HeatMode>('free');
   const [heatMinutes, setHeatMinutes] = useState(15);
   const [heatLaps, setHeatLaps] = useState(2);
@@ -247,6 +247,7 @@ export function CircuitRecorder({ blocked, onActive, onExit, onCreated, circuit 
     setLaps([]);
     setLapTraces([]);
     sessionVehicle.current = { id: vehicle?.id ?? '', name: vehicleName };
+    if (circuit) setDashboard(true);
     const start = () => { setRemaining(undefined); navigator.vibrate?.(400); draft.start(); };
     if (!circuit || !delay) { start(); return; }
     const deadline = Date.now() + delay * 1000;
@@ -326,7 +327,7 @@ export function CircuitRecorder({ blocked, onActive, onExit, onCreated, circuit 
         : Math.max(0, heat.current.laps - (laps.length - extraLapStart.current)) + ' tour(s) supplémentaire(s) restant(s)'
   ) : '';
   const controls = remaining !== undefined ? <div className="flex items-center gap-3">
-      <strong role="status" className="text-3xl tabular-nums">{remaining} s</strong>
+      <strong role="status" aria-label={'Départ dans ' + remaining + ' secondes'} className="text-6xl tabular-nums">{remaining}</strong>
       <Button variant="outline" onClick={() => { window.clearInterval(timer.current); setRemaining(undefined); }}>Annuler</Button>
     </div> : draft.recording ? <div className="grid gap-2">
       <p role="status">{circuit
@@ -354,7 +355,7 @@ export function CircuitRecorder({ blocked, onActive, onExit, onCreated, circuit 
       {(heatMode === 'time' || heatMode === 'time-laps') && <label className="grid gap-1 text-sm">Durée (min)<select value={heatMinutes} onChange={event => setHeatMinutes(Number(event.currentTarget.value))}>{[1, 2, 3, 5, 10, 15, 20, 30, 45, 60].map(minutes => <option key={minutes}>{minutes}</option>)}</select></label>}
       {(heatMode === 'laps' || heatMode === 'time-laps') && <label className="grid gap-1 text-sm">{heatMode === 'time-laps' ? 'Tours supplémentaires' : 'Nombre de tours'}<select value={heatLaps} onChange={event => setHeatLaps(Number(event.currentTarget.value))}>{Array.from({ length: 20 }, (_, index) => <option key={index}>{index + 1}</option>)}</select></label>}
       <label className="grid gap-1 text-sm">Compte à rebours<select value={delay} onChange={event => setDelay(Number(event.target.value))}>
-        <option value={0}>Départ immédiat</option><option value={5}>5 secondes</option><option value={10}>10 secondes</option><option value={30}>30 secondes</option><option value={60}>1 minute</option><option value={120}>2 minutes</option><option value={300}>5 minutes</option>
+        <option value={0}>Départ immédiat</option><option value={3}>3 secondes</option><option value={5}>5 secondes</option><option value={10}>10 secondes</option><option value={30}>30 secondes</option><option value={60}>1 minute</option><option value={120}>2 minutes</option><option value={300}>5 minutes</option>
       </select></label>
       <Button disabled={blocked || saving} onClick={arm}><Timer /> Démarrer le chrono</Button>
       </>}

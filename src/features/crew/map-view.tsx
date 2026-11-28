@@ -16,7 +16,7 @@ export default function MapView({ points, segments, markers, focus, focusGroup =
   focus: number;
   focusGroup?: boolean;
   follow?: boolean;
-  paths?: { segments: [number, number][][]; label: string; url?: string }[];
+  paths?: { segments: [number, number][][]; label: string; url?: string; dashed?: boolean }[];
   initialPosition?: { lat: number; lng: number } | undefined;
   onPoint: (lat: number, lng: number) => void;
   onCenter?: (lat: number, lng: number, zoom: number) => void;
@@ -129,7 +129,7 @@ export default function MapView({ points, segments, markers, focus, focusGroup =
       const label = path.url && /^\/parcours\/[a-zA-Z0-9-]+$/.test(path.url) ? document.createElement('a') : document.createElement('span');
       if (label instanceof HTMLAnchorElement && path.url) label.href = path.url;
       label.textContent = path.label;
-      L.polyline(path.segments, { color: '#2563eb', weight: 4 }).bindPopup(label).addTo(group);
+      L.polyline(path.segments, { color: '#2563eb', ...(path.dashed ? { weight: 2, dashArray: '3 6' } : { weight: 4 }) }).bindPopup(label).addTo(group);
     }
     if (segments?.length) L.polyline(segments, { color, weight: 4 }).addTo(group);
     else if (points.length > 1) L.polyline(points, { color, weight: 4 }).addTo(group);

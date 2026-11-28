@@ -1,12 +1,12 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ClientOnly, Link } from '@tanstack/react-router';
-import { Bookmark, Circle, Gauge, MapPin, Maximize, Route, Share2, Square, X } from 'lucide-react';
+import { Bookmark, Circle, Flag, Gauge, MapPin, Maximize, Route, Share2, Square, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { useCrew } from './context';
 import { CrewShell } from './shell';
-import { kilometers, readSegments, type TrackPoint, type TrackStop } from './tracks';
+import { kilometers, metersBetween, readSegments, trackDistance, type TrackPoint, type TrackStop } from './tracks';
 import { CircuitRecorder, LapResults } from './circuit-recorder';
 import { GpxImport } from './gpx-import';
 import { useTrackRecorder } from './use-track-recorder';
@@ -184,7 +184,7 @@ function TrackCard({ record, authors }: { record: CrewRecord; authors: boolean }
     <LapResults value={payload['laps']} />
     {description && <p className="mt-2 whitespace-pre-wrap break-words">{description}</p>}
     <div className="mt-3 flex flex-wrap gap-2">
-      <Button asChild size="sm"><Link to="/parcours/$rideId" params={{ rideId: record.id }}><Route /> Refaire ce parcours</Link></Button>
+      <Button asChild size="sm"><Link to="/parcours/$rideId" params={{ rideId: record.id }}><Route /> {payload['circuit'] === true ? 'Ouvrir la boucle' : 'Refaire ce parcours'}</Link></Button>
       <RideFavorite rideId={record.id} />
       {author && payload['visibility'] !== 'private' && <Button variant="outline" size="sm" onClick={share}><Share2 /> Partager</Button>}
       {editable && <Button variant="outline" size="sm" onClick={() => setMode(mode === 'edit' ? undefined : 'edit')}>Modifier</Button>}
@@ -210,7 +210,32 @@ export function RidesPage() {
 
 function RideRecorder() {
   const { user, name, records, add, positionClock, sharing, setSharing, favoriteRides } = useCrew();
-  const draft = useTrackRecorder('mybike:track:' + (user?.id ?? 'demo'));
+  const loopDraft = useRef<{ started: number; lastFix: number; points: TrackPoint[]; away: boolean } | undefined>(undefined);
+  const [tracingLoop, setTracingLoop] = useState(false);
+  const [finishedLoop, setFinishedLoop] = useState<{ points: TrackPoint[]; duration: number }>();
+  const [savingLoop, setSavingLoop] = useState(false);
+  const draft = useTrackRecorder('mybike:track:' + (user?.id ?? 'demo'), (point, time, accuracy) => {
+    const loop = loopDraft.current;
+    if (!loop || accuracy > 18) return;
+    if (loop.points.length && time - loop.lastFix > 30000) {
+      cancelLoop();
+      toast.error('Signal GPS perdu. Relance le tracé de la boucle au départ.');
+      return;
+    }
+    const first = loop.points[0];
+    const last = loop.points.at(-1);
+    if (last && (time <= loop.lastFix || metersBetween(last, point) > (time - loop.lastFix) / 1000 * 70 + 35)) return;
+    loop.lastFix = time;
+    if (!first || !last) { loop.started = time; loop.points.push(point); return; }
+    if (metersBetween(last, point) >= 4) loop.points.push(point);
+    const distance = metersBetween(first, point);
+    if (distance >= 45) loop.away = true;
+    if (loop.away && distance <= 15 && time - loop.started >= 12000 && loop.points.length >= 4) {
+      setFinishedLoop({ points: loop.points, duration: time - loop.started });
+      cancelLoop();
+      toast.success('Boucle fermée. Ta sortie continue de s’enregistrer.');
+    }
+  });
   const devicePosition = useInitialPosition();
   const initialPosition = draft.position || draft.segments.length ? undefined : devicePosition;
   const [saving, setSaving] = useState(false);
@@ -232,6 +257,38 @@ function RideRecorder() {
   const vehicles = records.filter(record => record.kind === 'vehicle' && (user ? record.author_id === user.id : !record.author_id));
   const vehicle = vehicles.find(record => record.id === vehicleId);
   const canSave = draft.segments.some(segment => segment.length > 1);
+  function cancelLoop() {
+    loopDraft.current = undefined;
+    setTracingLoop(false);
+  }
+  const loopButton = draft.recording && !finishedLoop && <Button variant="outline" onClick={() => {
+    if (tracingLoop) { cancelLoop(); return; }
+    loopDraft.current = { started: 0, lastFix: 0, points: [], away: false };
+    setTracingLoop(true);
+  }}><Flag /> {tracingLoop ? 'Annuler le tracé de boucle' : 'Tracer une boucle'}</Button>;
+  function stopRide() {
+    cancelLoop();
+    draft.stop();
+    setPocket(false);
+    setDashboard(false);
+  }
+  async function saveRideLoop(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!finishedLoop || savingLoop) return;
+    const form = new FormData(event.currentTarget);
+    const title = String(form.get('loopName') ?? '').trim();
+    if (!title) return;
+    const visibility = form.get('loopVisibility') === 'public' && user ? 'public' : 'private';
+    const segments = [finishedLoop.points];
+    setSavingLoop(true);
+    try {
+      await add('ride-track', { name: title, pilot: name, visibility, circuit: true, terrain: 'Cross',
+        segments, distance: trackDistance(segments), duration: finishedLoop.duration });
+      setFinishedLoop(undefined);
+      toast.success('Boucle enregistrée dans Mes parcours.');
+    } catch { toast.error('Impossible d’enregistrer la boucle.'); }
+    finally { setSavingLoop(false); }
+  }
   function importPocketRide(text: string) {
     draft.importGpx(text);
     toast.success('Trace importée. Donne un nom à ton parcours pour l’enregistrer.');
@@ -349,7 +406,9 @@ function RideRecorder() {
         <p>{kilometers(draft.distance)} · {duration}</p>
         {user && <p className="text-sm text-muted-foreground">{pilotCount}</p>}
         {pilotFocusButton}
-        {draft.recording && <Button onClick={() => { draft.stop(); setDashboard(false); }}><Square /> Arrêter</Button>}
+        {loopButton}
+        {dashboard && finishedLoop && <Button variant="outline" onClick={() => setDashboard(false)}>Enregistrer la boucle tracée</Button>}
+        {draft.recording && <Button onClick={stopRide}><Square /> Arrêter</Button>}
       </div>
       <TrackMap segments={draft.segments} position={draft.position} initialPosition={initialPosition} stops={draft.stops} pilots={pilots} focusPilots={focusPilots && pilots.length > 0} />
     </section>}
@@ -375,15 +434,25 @@ function RideRecorder() {
       <p className="text-sm text-muted-foreground">Garde cet écran ouvert pendant l’enregistrement. La trace reste sur cet appareil jusqu’au partage.</p>
       <div className="flex flex-wrap gap-2">
         {draft.recording
-          ? <Button onClick={() => { draft.stop(); setPocket(false); }}><Square /> Arrêter</Button>
-          : <Button onClick={draft.start} disabled={saving || circuitActive || importingGpx}><Circle /> {draft.segments.length ? 'Reprendre' : 'Démarrer'}</Button>}
+          ? <Button onClick={stopRide}><Square /> Arrêter</Button>
+          : <Button onClick={() => { cancelLoop(); draft.start(); }} disabled={saving || circuitActive || importingGpx}><Circle /> {draft.segments.length ? 'Reprendre' : 'Démarrer'}</Button>}
         {draft.recording && <Button variant="outline" onClick={() => setDashboard(true)}><Maximize /> Tableau de bord</Button>}
         {draft.recording && <Button variant="outline" onClick={() => setPocketPrompt(true)}>Mode poche</Button>}
+        {loopButton}
         {draft.recording && <Button variant="outline" disabled={!draft.position || draft.position.accuracy > 35} onClick={() => setAddingStop(!addingStop)}><MapPin /> Ajouter un repère</Button>}
         {!draft.recording && draft.segments.length > 0 && <Button variant="ghost" disabled={saving} onClick={() => {
           if (discard) { draft.clear(); setDiscard(false); } else setDiscard(true);
         }}>{discard ? 'Confirmer la suppression' : 'Effacer le brouillon'}</Button>}
       </div>
+      {draft.recording && tracingLoop && <p role="status" className="text-sm">Fais un tour et reviens au point de départ. L’enregistrement de la sortie continue.</p>}
+      {finishedLoop && <form onSubmit={saveRideLoop} className="grid gap-2 rounded-xl border p-3">
+        <label className="grid gap-1">Nom de la boucle<input name="loopName" required maxLength={80} /></label>
+        {user && <label className="grid gap-1">Visibilité<select name="loopVisibility"><option value="private">Privée</option><option value="public">Publique sur MYbike</option></select></label>}
+        <div className="flex flex-wrap gap-2">
+          <Button disabled={savingLoop}>Enregistrer la boucle</Button>
+          <Button variant="ghost" disabled={savingLoop} onClick={() => setFinishedLoop(undefined)}>Abandonner la boucle</Button>
+        </div>
+      </form>}
       {!draft.recording && !draft.segments.length && <details className="rounded-xl border p-3">
         <summary className="cursor-pointer font-medium">Enregistrer avec l’iPhone verrouillé</summary>
         <div className="mt-3 grid gap-2 text-sm">
@@ -410,7 +479,7 @@ function RideRecorder() {
         <label className="grid gap-1">Terrain<select name="terrain"><option value="">Choisir un terrain</option>{terrains.map(item => <option key={item}>{item}</option>)}</select></label>
         <label className="grid gap-1">Visibilité<select name="visibility"><option value="private">Privé · sur cet appareil</option><option value="public">Public sur MYbike</option></select></label>
         <label className="grid gap-1">Difficulté estimée<select name="difficulty"><DifficultyOptions placeholder="Non renseignée" /></select></label>
-        <label className="flex items-start gap-2 text-sm"><input type="checkbox" name="communityTrail" /> Afficher cette trace en bleu sur la carte communautaire si elle correspond à un chemin praticable absent du fond de carte.</label>
+        <label className="flex items-start gap-2 text-sm"><input type="checkbox" name="communityTrail" /> Partager les passages absents d’OpenStreetMap en pointillés bleus.</label>
         <Button disabled={saving} className="justify-self-start"><Share2 />{saving ? 'Enregistrement…' : 'Enregistrer le parcours'}</Button>
       </form>}
       {!draft.recording && draft.segments.length > 0 && !canSave && <p className="text-sm text-muted-foreground">Reprends l’enregistrement et avance à l’extérieur pour obtenir une trace partageable.</p>}
