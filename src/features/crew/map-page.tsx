@@ -12,7 +12,7 @@ import { useInitialPosition } from './use-initial-position';
 import type { RoutePreference, SuggestedRide } from './valhalla.server';
 import { toast } from 'sonner';
 import { resizePhoto } from './photo-crop';
-import { repeatedDistance, type SurfaceDistance } from './loop-routing';
+import { loopTargetError, repeatedDistance, type SurfaceDistance } from './loop-routing';
 import { connectCommunityTrails, loadMappedWays, unmappedTrails, type TrailBounds } from './community-trails';
 
 const noPoints: Point[] = [];
@@ -60,8 +60,10 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
   const [mode, setMode] = useState<'draw' | 'mark' | 'route-start' | 'route-end' | 'route-via'>();
   const [pin, setPin] = useState<Point>();
   const [routeOpen, setRouteOpen] = useState(Boolean(loop || circuitId));
-  const [loopMinutes, setLoopMinutes] = useState(90);
-  const [loopDirection, setLoopDirection] = useState('nord');
+  const [loopMinutes, setLoopMinutes] = useState('');
+  const [loopKm, setLoopKm] = useState('');
+  const [loopDirection, setLoopDirection] = useState('auto');
+  const lastLoop = useRef<string | undefined>(undefined);
   const [routeStart, setRouteStart] = useState<Point>();
   const [routeEnd, setRouteEnd] = useState<Point>();
   const [via, setVia] = useState<Point[]>([]);
@@ -297,6 +299,10 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
         departure = last;
         if (index + chunkSize < stops.length) await new Promise(resolve => window.setTimeout(resolve, 1250));
       }
+      if (loop && repeatedDistance(combined.points) > 0.025) {
+        setRouteError('Ces points imposent de repasser sur la même voie. Déplace ou retire un point de passage.');
+        return;
+      }
       setSuggested({ ...combined, viaOffset: preferredStart ? 0 : 1 });
     } catch { setRouteError('Le calcul est indisponible pour le moment.'); }
     finally { setRouteBusy(false); }
@@ -307,9 +313,17 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
     const start = preferredStart;
     if (!start) { setRouteError('Choisis un départ ou utilise ta position GPS.'); return; }
     const bearings: Record<string, number> = { nord: 0, est: 90, sud: 180, ouest: 270 };
-    const radiusKm = loopMinutes / 60 * (preference === 'trails' ? 24 : 38) / 4.5;
+    const minutes = Number(loopMinutes) || undefined;
+    const km = Number(loopKm) || undefined;
+    if ((loopKm && (!km || km < 3 || km > 200)) || (loopMinutes && (!minutes || minutes < 10 || minutes > 360))) {
+      setRouteError('Choisis une distance de 3 à 200 km ou une durée de 10 à 360 minutes.');
+      return;
+    }
+    const targetKm = km ?? (minutes ? minutes / 60 * (preference === 'trails' ? 24 : 38) : 30);
+    let radiusKm = targetKm / 4.8;
+    const heading = bearings[loopDirection] ?? Math.random() * 360;
     const pointAt = (delta: number, scale: number): Point => {
-      const angle = ((bearings[loopDirection] ?? 0) + delta) * Math.PI / 180;
+      const angle = (heading + delta) * Math.PI / 180;
       const longitudeScale = Math.max(0.1, Math.cos(start[0] * Math.PI / 180));
       return [start[0] + Math.cos(angle) * radiusKm * scale / 111, start[1] + Math.sin(angle) * radiusKm * scale / (111 * longitudeScale)];
     };
@@ -320,11 +334,14 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
     setRouteBusy(true);
     setRouteError('');
     setSuggested(undefined);
-    let best: { route: SuggestedRide; score: number } | undefined;
+    let best: { route: SuggestedRide; score: number; signature: string } | undefined;
     let surfaceUnavailable = false;
     try {
-      for (const [left, right, scale] of [[-48, 48, 1], [-70, 20, 0.98], [-20, 70, 1.1]] as const) {
-        const via = [pointAt(left, scale), pointAt(right, scale)];
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const center = loopDirection === 'auto' ? attempt * 92 + Math.random() * 32 : (Math.random() - 0.5) * 80;
+        const spread = 32 + Math.random() * 36;
+        const scale = 0.82 + Math.random() * 0.36;
+        const via = [pointAt(center - spread, scale), pointAt(center + spread, scale)];
         const request = {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ start, end: start, via, preference, automaticLoop: true, strictSurface: true, includeSurface: true }),
@@ -341,18 +358,27 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
         }
         const route = await response.json() as SuggestedRide;
         if (route.km <= 0 || route.points.length < 4 || metersBetween(route.points[0]!, route.points.at(-1)!) > 60) continue;
-        const repeat = Math.min(0.5, repeatedDistance(route.points) / route.km);
-        if (repeat >= 0.35) continue;
-        const missesTarget = Math.abs(route.seconds / 60 - loopMinutes) / loopMinutes;
+        const target = loopTargetError(route, km, minutes);
+        if (target.exceeds) {
+          const distanceRatio = km ? km / route.km : 1;
+          const timeRatio = minutes ? minutes * 60 / route.seconds : 1;
+          radiusKm *= Math.max(0.55, Math.min(distanceRatio, timeRatio, 0.9));
+          continue;
+        }
+        const repeat = repeatedDistance(route.points);
+        if (repeat > 0.025) continue;
         const unpavedShare = (route.surface?.trails ?? 0) / route.km;
-        const score = repeat * 7 + missesTarget * 0.6 - (preference === 'trails' ? unpavedShare * 1.7 : 0);
-        if (!best || score < best.score) best = { route, score };
+        if (preference === 'trails' && unpavedShare <= 0) continue;
+        const signature = JSON.stringify(route.points.filter((_, index) => index % 8 === 0));
+        if (signature === lastLoop.current) continue;
+        const score = repeat * 4 + target.average - (preference === 'trails' ? unpavedShare * 2.5 : 0);
+        if (!best || score < best.score) best = { route, score, signature };
       }
-      if (best) setSuggested({ ...best.route, viaOffset: 0 });
+      if (best) { lastLoop.current = best.signature; setSuggested({ ...best.route, viaOffset: 0 }); }
       else setRouteError(surfaceUnavailable ? 'Le goudron n’a pas pu être vérifié sur les boucles proposées.'
-        : 'Aucune boucle avec peu d’allers-retours trouvée ici. Essaie une autre direction, une autre durée ou un autre départ.');
+        : 'Aucune nouvelle boucle ne correspond à ces critères. Essaie une autre direction, une autre distance, une autre durée ou le mode Mixte.');
     } catch {
-      if (best) setSuggested({ ...best.route, viaOffset: 0 });
+      if (best) { lastLoop.current = best.signature; setSuggested({ ...best.route, viaOffset: 0 }); }
       else setRouteError('Le calcul est indisponible pour le moment.');
     } finally { setRouteBusy(false); }
   }
@@ -505,8 +531,11 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
               </select>
             </label>
             {loop && <div className="grid gap-2 rounded-lg border border-border p-3">
-              <label className="grid gap-1">Durée souhaitée<select value={loopMinutes} onChange={event => setLoopMinutes(Number(event.target.value))}><option value={30}>30 min</option><option value={60}>1 h</option><option value={90}>1 h 30</option><option value={120}>2 h</option></select></label>
-              <label className="grid gap-1">Direction de la boucle<select value={loopDirection} onChange={event => setLoopDirection(event.target.value)}><option value="nord">Nord</option><option value="est">Est</option><option value="sud">Sud</option><option value="ouest">Ouest</option></select></label>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="grid gap-1">Distance (km)<input type="number" inputMode="numeric" min={3} max={200} value={loopKm} placeholder="Facultatif" onChange={event => setLoopKm(event.target.value)} /></label>
+                <label className="grid gap-1">Durée (min)<input type="number" inputMode="numeric" min={10} max={360} value={loopMinutes} placeholder="Facultatif" onChange={event => setLoopMinutes(event.target.value)} /></label>
+              </div>
+              <label className="grid gap-1">Direction de la boucle<select value={loopDirection} onChange={event => setLoopDirection(event.target.value)}><option value="auto">Aléatoire</option><option value="nord">Nord</option><option value="est">Est</option><option value="sud">Sud</option><option value="ouest">Ouest</option></select></label>
               <p className="text-xs text-muted-foreground">La durée est indicative. Tu peux poser des passages sur la carte pour personnaliser la boucle.</p>
               <Button disabled={routeBusy} onClick={proposeLoop}>{routeBusy ? 'Calcul…' : 'Proposer une boucle'}</Button>
             </div>}

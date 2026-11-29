@@ -1,4 +1,4 @@
-import { metersBetween, type TrackPoint } from './tracks';
+import type { TrackPoint } from './tracks';
 
 export type SurfaceDistance = { paved: number; trails: number; unknown: number };
 const paved = new Set(['paved_smooth', 'paved', 'paved_rough']);
@@ -17,18 +17,50 @@ export function surfaceDistance(edges: { surface?: string; length?: number }[], 
 }
 
 export function repeatedDistance(points: TrackPoint[]) {
-  const seen = new Set<string>();
+  if (points.length < 2) return 0;
+  const [baseLat, baseLng] = points[0]!;
+  const longitudeScale = 111195 * Math.cos(baseLat * Math.PI / 180);
+  type Sample = { x: number; y: number; dx: number; dy: number; progress: number };
+  const seen = new Map<string, Sample[]>();
+  let traveled = 0;
   let repeated = 0;
-  const key = ([lat, lng]: TrackPoint) => Math.round(lat * 100000) + ':' + Math.round(lng * 100000);
   for (let index = 1; index < points.length; index++) {
-    const first = points[index - 1]!;
-    const last = points[index]!;
-    const a = key(first);
-    const b = key(last);
-    if (a === b) continue;
-    const edge = a < b ? a + '/' + b : b + '/' + a;
-    if (seen.has(edge)) repeated += metersBetween(first, last);
-    seen.add(edge);
+    const [firstLat, firstLng] = points[index - 1]!;
+    const [lastLat, lastLng] = points[index]!;
+    const x0 = (firstLng - baseLng) * longitudeScale;
+    const y0 = (firstLat - baseLat) * 111195;
+    const xLength = (lastLng - firstLng) * longitudeScale;
+    const yLength = (lastLat - firstLat) * 111195;
+    const length = Math.hypot(xLength, yLength);
+    if (length < 0.1) continue;
+    const divisions = Math.ceil(length / 4);
+    const step = length / divisions;
+    for (let division = 0; division < divisions; division++) {
+      const fraction = (division + 0.5) / divisions;
+      const sample = { x: x0 + xLength * fraction, y: y0 + yLength * fraction,
+        dx: xLength / length, dy: yLength / length, progress: traveled + length * fraction };
+      const column = Math.floor(sample.x / 8);
+      const row = Math.floor(sample.y / 8);
+      const overlaps = [-1, 0, 1].some(x => [-1, 0, 1].some(y => seen.get((column + x) + ':' + (row + y))?.some(other =>
+        Math.abs(sample.dx * other.dx + sample.dy * other.dy) >= 0.92 &&
+        (sample.progress - other.progress > 20 || sample.dx * other.dx + sample.dy * other.dy < -0.92) &&
+        Math.hypot(sample.x - other.x, sample.y - other.y) <= 4.5)));
+      if (overlaps) repeated += step;
+      const cell = column + ':' + row;
+      const matches = seen.get(cell) ?? [];
+      matches.push(sample);
+      seen.set(cell, matches);
+    }
+    traveled += length;
   }
   return repeated / 1000;
+}
+
+export function loopTargetError(route: { km: number; seconds: number }, km?: number, minutes?: number) {
+  const errors = [
+    ...(km ? [Math.abs(route.km - km) / km] : []),
+    ...(minutes ? [Math.abs(route.seconds / 60 - minutes) / minutes] : []),
+  ];
+  return { average: errors.length ? errors.reduce((sum, error) => sum + error, 0) / errors.length : 0,
+    exceeds: Boolean((km && route.km > km * 1.5) || (minutes && route.seconds / 60 > minutes * 1.5)) };
 }
