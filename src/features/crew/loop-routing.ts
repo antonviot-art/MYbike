@@ -49,7 +49,8 @@ export function trailReturnPassages(start: TrackPoint, anchors: TrailAnchor[], t
     return [{ near, far, score }];
   }).sort((a, b) => b.score - a.score);
   const selected = ranked[attempt];
-  return selected ? [selected.near, selected.far, selected.near] : undefined;
+  if (!selected) return undefined;
+  return metersBetween(start, selected.near) <= 35 ? [selected.far] : [selected.near, selected.far, selected.near];
 }
 
 export function surfaceDistance(edges: { surface?: string; length?: number }[], routeKm: number): SurfaceDistance | undefined {

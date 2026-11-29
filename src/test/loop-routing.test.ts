@@ -60,6 +60,7 @@ it('uses a long trail close to the start for a shorter off-road return option', 
     { first: [48.04, 5], last: [48.05, 5], meters: 1100 },
     { first, last, meters: 4200 },
   ], 30, 0)).toEqual([first, last, first]);
+  expect(trailReturnPassages(first, [{ first, last, meters: 4200 }], 30, 0)).toEqual([last]);
 });
 
 it('reports kilometers by surface and keeps missing classifications separate', () => {
