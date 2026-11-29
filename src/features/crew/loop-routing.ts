@@ -64,3 +64,15 @@ export function loopTargetError(route: { km: number; seconds: number }, km?: num
   return { average: errors.length ? errors.reduce((sum, error) => sum + error, 0) / errors.length : 0,
     exceeds: Boolean((km && route.km > km * 1.5) || (minutes && route.seconds / 60 > minutes * 1.5)) };
 }
+
+export function rankLoop(route: { km: number; seconds: number; surface?: SurfaceDistance }, repeatedKm: number, options: {
+  km?: number | undefined; minutes?: number | undefined; favorTrails: boolean; sameAsLast: boolean;
+}) {
+  if (route.km <= 0 || repeatedKm / route.km >= 0.4) return undefined;
+  const target = loopTargetError(route, options.km, options.minutes);
+  const trailShare = (route.surface?.trails ?? 0) / route.km;
+  const clean = repeatedKm <= 0.025 && !target.exceeds && (!options.favorTrails || trailShare > 0);
+  const score = (clean ? 0 : 8) + 7 * repeatedKm / route.km + target.average + (target.exceeds ? 2 : 0)
+    + (options.sameAsLast ? 0.65 : 0) - (options.favorTrails ? trailShare * 2 : 0);
+  return { score, repeatedKm, targetExceeded: target.exceeds };
+}
