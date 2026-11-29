@@ -349,25 +349,36 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
     let terrainRejected = false;
     try {
       let anchors: TrailAnchor[] = [];
+      let networkLoops: Point[][] = [];
       if (preference !== 'road') {
+        const network = await fetch('/api/moto-route', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(18000),
+          body: JSON.stringify({ start, networkLoopKm: targetKm, preference, bearing: bearings[loopDirection] }),
+        }).catch(() => undefined);
+        if (network?.ok) networkLoops = (await network.json() as Point[][]).filter(points => points.length >= 3 && points.length <= maxValhallaStops - 2).slice(0, 4);
+      }
+      async function fetchAnchors() {
         const response = await fetch('/api/moto-route', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(15000),
           body: JSON.stringify({ start, trailAnchorsRadius: radiusKm * 2200 }),
         }).catch(() => undefined);
         if (response?.ok) anchors = await response.json() as TrailAnchor[];
       }
-      const loopAttempts = anchors.length >= 2 ? 7 : 5;
-      const returnAttempts = preference === 'trails' ? Math.min(3, anchors.length) : 0;
-      for (let attempt = 0; attempt < loopAttempts + returnAttempts; attempt++) {
-        if (attempt >= loopAttempts && best) break;
+      const graphAttempts = networkLoops.length;
+      const loopAttempts = graphAttempts + (graphAttempts ? 3 : 5);
+      const maxAttempts = loopAttempts + (preference === 'trails' ? 3 : 0);
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        if (best && (attempt === graphAttempts || attempt >= loopAttempts)) break;
+        if (attempt === graphAttempts && preference !== 'road') await fetchAnchors();
         const center = loopDirection === 'auto' ? attempt * 92 + Math.random() * 32 : (Math.random() - 0.5) * 80;
         const spread = 32 + Math.random() * 36;
         const scale = (0.92 + Math.random() * 0.16) * [1, 1.28, 0.8, 1.48, 0.95, 1.14, 0.65][attempt % 7]!;
         const targets: [Point, Point] = [pointAt(center - spread, scale), pointAt(center + spread, scale)];
         const passages = trailLoopPassages(start, targets, anchors, Math.floor(attempt / 2));
         const allowTrailReturn = attempt >= loopAttempts;
-        const anchoredVia = allowTrailReturn ? trailReturnPassages(start, anchors, targetKm, attempt - loopAttempts) : passages && (attempt % 4 < 2 ? passages
-          : attempt % 4 === 2 ? passages.slice(0, 2) : passages.slice(2));
+        const anchoredVia = networkLoops[attempt] ?? (allowTrailReturn ? trailReturnPassages(start, anchors, targetKm, attempt - loopAttempts) : passages && (attempt % 4 < 2 ? passages
+          : attempt % 4 === 2 ? passages.slice(0, 2) : passages.slice(2)));
+        if (allowTrailReturn && !anchoredVia) break;
         const via = anchoredVia ?? targets;
         const request = {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
