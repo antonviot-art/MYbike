@@ -6,12 +6,13 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { CrewShell } from './shell';
 import { useCrew } from './context';
 import { readGpx } from './data';
-import { maxValhallaStops, readSegments } from './tracks';
+import { maxValhallaStops, metersBetween, readSegments } from './tracks';
 import { livePilots } from './live-location';
 import { useInitialPosition } from './use-initial-position';
 import type { RoutePreference, SuggestedRide } from './valhalla.server';
 import { toast } from 'sonner';
 import { resizePhoto } from './photo-crop';
+import { repeatedDistance, type SurfaceDistance } from './loop-routing';
 import { connectCommunityTrails, loadMappedWays, unmappedTrails, type TrailBounds } from './community-trails';
 
 const noPoints: Point[] = [];
@@ -28,6 +29,27 @@ const osmTags = { fuel: 'fuel', charging: 'charging_station', parking: 'parking'
 const pinBadges = { camera: '📷', view: '🏞️', stop: '☕', meeting: '⚑' } as const;
 type NearbyPlace = { lat: number; lng: number; label: string; color: string; category: string };
 
+function SurfaceBar({ surface }: { surface: SurfaceDistance }) {
+  const total = surface.trails + surface.paved + surface.unknown;
+  if (total <= 0) return null;
+  const sections = [
+    { label: 'Chemins', km: surface.trails, color: 'bg-green-600' },
+    { label: 'Goudron', km: surface.paved, color: 'bg-red-500' },
+    ...(surface.unknown > 0 ? [{ label: 'Non renseigné', km: surface.unknown, color: 'bg-zinc-500' }] : []),
+  ];
+  return <div className="grid gap-2">
+    <div className="flex h-2.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+      {sections.map(section => <span key={section.label} className={section.color} style={{ width: section.km / total * 100 + '%' }} />)}
+    </div>
+    <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+      {sections.map(section => <li key={section.label} className="flex items-center gap-1.5">
+        <span className={'size-2 rounded-full ' + section.color} aria-hidden="true" />
+        {section.label} · {section.km.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} km
+      </li>)}
+    </ul>
+  </div>;
+}
+
 export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId?: string | undefined }) {
   const { records, add, remove, upload, user, sharing, setSharing, positionClock, locationStatus, aerial, setAerial } = useCrew();
   const [view, setView] = useState<'locate' | 'route'>(loop || circuitId ? 'route' : 'locate');
@@ -40,7 +62,6 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
   const [routeOpen, setRouteOpen] = useState(Boolean(loop || circuitId));
   const [loopMinutes, setLoopMinutes] = useState(90);
   const [loopDirection, setLoopDirection] = useState('nord');
-  const generatedLoop = useRef<Point[]>([]);
   const [routeStart, setRouteStart] = useState<Point>();
   const [routeEnd, setRouteEnd] = useState<Point>();
   const [via, setVia] = useState<Point[]>([]);
@@ -108,7 +129,7 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
       const [lat, lng] = (suggested && suggested.snappedStops[index - suggested.viaOffset]) ?? point;
       return { lat, lng, label: 'Passage ' + (index + 1), badge: String(index + 1), color: '#2563eb', onRemove: () => removePassage(index) };
     }),
-    ...(routeEnd ? [{ lat: routeEnd[0], lng: routeEnd[1], label: 'Destination', category: 'rasso', color: '#dc2626' }] : []),
+    ...(!loop && routeEnd ? [{ lat: routeEnd[0], lng: routeEnd[1], label: 'Destination', category: 'rasso', color: '#dc2626' }] : []),
   ];
   const trailCandidates = useMemo(() => records.filter(record => record.kind === 'ride-track' && record.payload['visibility'] === 'public' && record.payload['communityTrail'] === true).map(record => ({
     label: 'Passage partagé par ' + String(record.payload['pilot'] || 'un pilote'), segments: readSegments(record.payload['segments']), dashed: true,
@@ -206,7 +227,7 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
     try {
       const visibility = form.get('visibility') === 'public' ? 'public' : 'private';
       await add('ride-track', { name, planned: true, visibility, segments: [suggested.points],
-        distance: suggested.km * 1000, duration: suggested.seconds * 1000, directions: suggested.directions, maneuvers: suggested.maneuvers });
+        distance: suggested.km * 1000, duration: suggested.seconds * 1000, directions: suggested.directions, maneuvers: suggested.maneuvers, surface: suggested.surface });
       setRouteOpen(false);
       setSavedOpen(true);
       toast.success('Itinéraire enregistré.');
@@ -222,7 +243,7 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
     ...(routeEnd ? [routeEnd] : []),
   ];
 
-  async function calculateRoute(ordered = calculationPoints, automaticLoop = false) {
+  async function calculateRoute(ordered = calculationPoints) {
     if (routeBusy) return;
     const [start, ...stops] = ordered;
     if (!start || !stops.length) {
@@ -240,7 +261,7 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
         const chunk = stops.slice(index, index + chunkSize);
         const request = {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ start: departure, end: chunk.at(-1), preference, via: chunk.slice(0, -1), strictEnd: index + chunkSize < stops.length, automaticLoop, strictSurface: loop }),
+          body: JSON.stringify({ start: departure, end: chunk.at(-1), preference, via: chunk.slice(0, -1), strictEnd: index + chunkSize < stops.length, strictSurface: loop, includeSurface: loop }),
         };
         let response = await fetch('/api/moto-route', request);
         if (response.status === 429) {
@@ -249,9 +270,7 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
         }
         if (!response.ok) {
           const { error } = await response.json() as { error?: string };
-          setRouteError(error === 'surface-mismatch' ? (preference === 'trails'
-            ? 'Le tracé proposé passe par du revêtement goudronné. Essaie un départ sur un chemin, une autre direction ou le mode Mixte.'
-            : 'Le tracé proposé contient du non-goudronné. Essaie un autre départ ou le mode Mixte.')
+          setRouteError(error === 'surface-mismatch' ? 'Le tracé proposé contient du non-goudronné. Essaie un autre départ ou le mode Mixte.'
             : error === 'surface-unverified' ? 'Le service ne confirme pas la surface de tout le tracé. Essaie une autre boucle ou le mode Mixte.'
             : error === 'disabled' ? 'Le calcul Valhalla est en attente d’activation.' : error === 'no-route'
             ? 'Aucun itinéraire moto trouvé sur une partie du trajet.' : error === 'unreachable-via'
@@ -269,6 +288,10 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
         combined.points.push(...(duplicate ? part.points.slice(1) : part.points));
         combined.km += part.km;
         combined.seconds += part.seconds;
+        if (part.surface && (index === 0 || combined.surface)) {
+          const previous = combined.surface ?? { paved: 0, trails: 0, unknown: 0 };
+          combined.surface = { paved: previous.paved + part.surface.paved, trails: previous.trails + part.surface.trails, unknown: previous.unknown + part.surface.unknown };
+        } else delete combined.surface;
         combined.directions.push(...part.directions);
         combined.snappedStops.push(...(part.snappedStops ?? []));
         departure = last;
@@ -279,24 +302,59 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
     finally { setRouteBusy(false); }
   }
 
-  function proposeLoop() {
+  async function proposeLoop() {
+    if (routeBusy) return;
     const start = preferredStart;
     if (!start) { setRouteError('Choisis un départ ou utilise ta position GPS.'); return; }
     const bearings: Record<string, number> = { nord: 0, est: 90, sud: 180, ouest: 270 };
     const radiusKm = loopMinutes / 60 * (preference === 'trails' ? 24 : 38) / 4.5;
-    const pointAt = (delta: number): Point => {
+    const pointAt = (delta: number, scale: number): Point => {
       const angle = ((bearings[loopDirection] ?? 0) + delta) * Math.PI / 180;
       const longitudeScale = Math.max(0.1, Math.cos(start[0] * Math.PI / 180));
-      return [start[0] + Math.cos(angle) * radiusKm / 111, start[1] + Math.sin(angle) * radiusKm / (111 * longitudeScale)];
+      return [start[0] + Math.cos(angle) * radiusKm * scale / 111, start[1] + Math.sin(angle) * radiusKm * scale / (111 * longitudeScale)];
     };
-    const customPoints = via.filter(point => !generatedLoop.current.includes(point));
-    const automatic = !customPoints.length;
-    const waypoints = automatic ? [pointAt(-50), pointAt(50)] : customPoints;
-    generatedLoop.current = automatic ? waypoints : [];
-    setRouteStart(start);
-    setRouteEnd(start);
-    setVia(waypoints);
-    void calculateRoute([start, ...waypoints, start], automatic);
+    if (via.length) {
+      await calculateRoute([start, ...via, start]);
+      return;
+    }
+    setRouteBusy(true);
+    setRouteError('');
+    setSuggested(undefined);
+    let best: { route: SuggestedRide; score: number } | undefined;
+    let surfaceUnavailable = false;
+    try {
+      for (const [left, right, scale] of [[-48, 48, 1], [-70, 20, 0.98], [-20, 70, 1.1]] as const) {
+        const via = [pointAt(left, scale), pointAt(right, scale)];
+        const request = {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ start, end: start, via, preference, automaticLoop: true, strictSurface: true, includeSurface: true }),
+        };
+        let response = await fetch('/api/moto-route', request);
+        if (response.status === 429) {
+          await new Promise(resolve => window.setTimeout(resolve, 1500));
+          response = await fetch('/api/moto-route', request);
+        }
+        if (!response.ok) {
+          const error = await response.json() as { error?: string };
+          if (error.error === 'surface-unverified') surfaceUnavailable = true;
+          continue;
+        }
+        const route = await response.json() as SuggestedRide;
+        if (route.km <= 0 || route.points.length < 4 || metersBetween(route.points[0]!, route.points.at(-1)!) > 60) continue;
+        const repeat = Math.min(0.5, repeatedDistance(route.points) / route.km);
+        if (repeat >= 0.35) continue;
+        const missesTarget = Math.abs(route.seconds / 60 - loopMinutes) / loopMinutes;
+        const unpavedShare = (route.surface?.trails ?? 0) / route.km;
+        const score = repeat * 7 + missesTarget * 0.6 - (preference === 'trails' ? unpavedShare * 1.7 : 0);
+        if (!best || score < best.score) best = { route, score };
+      }
+      if (best) setSuggested({ ...best.route, viaOffset: 0 });
+      else setRouteError(surfaceUnavailable ? 'Le goudron n’a pas pu être vérifié sur les boucles proposées.'
+        : 'Aucune boucle avec peu d’allers-retours trouvée ici. Essaie une autre direction, une autre durée ou un autre départ.');
+    } catch {
+      if (best) setSuggested({ ...best.route, viaOffset: 0 });
+      else setRouteError('Le calcul est indisponible pour le moment.');
+    } finally { setRouteBusy(false); }
   }
 
   async function savePin(event: FormEvent<HTMLFormElement>) {
@@ -396,8 +454,8 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
           </>}
         </div>
         {!locating && (routeEnd || via.length > 0 || mode === 'route-via') && <div className="map-categories map-route-actions">
-          <span className="map-place-status">{via.length} points{!preferredStart && via.length > 0 ? ' · le premier sert de départ' : ''}{!routeEnd && via.length > 0 ? ' · le dernier sert d’arrivée' : ''}</span>
-          <Button size="sm" disabled={routeBusy} onClick={() => { setMode(undefined); void calculateRoute(); }}>{routeBusy ? 'Calcul…' : 'Calculer'}</Button>
+          <span className="map-place-status">{via.length} point(s) de passage</span>
+          <Button size="sm" disabled={routeBusy} onClick={() => { setMode(undefined); if (loop) void proposeLoop(); else void calculateRoute(); }}>{routeBusy ? 'Calcul…' : loop ? 'Proposer une boucle' : 'Calculer'}</Button>
           {suggested && <span className="map-place-status">{suggested.km.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} km · {Math.max(1, Math.round(suggested.seconds / 60))} min</span>}
         </div>}
         {!locating && routeError && !routeOpen && <p className="map-status" role="alert">{routeError}</p>}
@@ -419,16 +477,16 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
       </section>
       <Dialog open={routeOpen} onOpenChange={setRouteOpen}>
         <DialogContent className="max-h-[90dvh] overflow-y-auto">
-          <DialogTitle>Itinéraire moto</DialogTitle>
-          <DialogDescription>Choisis une destination sur la carte. Le calcul envoie les points au serveur de démo Valhalla.</DialogDescription>
+          <DialogTitle>{loop ? 'Boucle automatique' : 'Itinéraire moto'}</DialogTitle>
+          <DialogDescription>{loop ? 'Pars de ta position ou choisis un départ sur la carte. L’arrivée se fait au même endroit.' : 'Choisis une destination sur la carte. Le calcul envoie les points au serveur de démo Valhalla.'}</DialogDescription>
           <div className="grid gap-2 text-sm">
             <Button variant="outline" disabled={routeBusy} onClick={() => { setMode('route-start'); setRouteOpen(false); }}>
               {routeStart ? 'Modifier le départ' : devicePosition ? 'Départ depuis ta position · modifier' : 'Choisir le départ'}
             </Button>
             {routeStart && devicePosition && <Button variant="ghost" size="sm" disabled={routeBusy} onClick={() => { setRouteStart(undefined); setSuggested(undefined); }}>Partir de ma position</Button>}
-            <Button variant="outline" disabled={routeBusy} onClick={() => { setMode('route-end'); setRouteOpen(false); }}>
+            {!loop && <Button variant="outline" disabled={routeBusy} onClick={() => { setMode('route-end'); setRouteOpen(false); }}>
               {routeEnd ? (destinationCircuit ? 'Départ de ' + String(destinationCircuit.payload['name'] ?? 'la boucle') + ' · modifier' : 'Modifier la destination') : 'Choisir la destination sur la carte'}
-            </Button>
+            </Button>}
             {via.length > 0 && <ol className="grid gap-1" aria-label="Points de passage">
               {via.map(([lat, lng], index) => <li key={index} className="flex items-center justify-between gap-2">
                 <span>{index + 1}. {lat.toFixed(5)}, {lng.toFixed(5)}</span>
@@ -443,7 +501,7 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
               <select value={preference} disabled={routeBusy} onChange={event => { setPreference(event.target.value as RoutePreference); setSuggested(undefined); }}>
                 <option value="road">{loop ? 'Route goudronnée uniquement' : 'Route privilégiée'}</option>
                 <option value="mixed">Mixte</option>
-                <option value="trails">{loop ? 'Chemins non goudronnés uniquement' : 'Chemins privilégiés'}</option>
+                <option value="trails">Chemins privilégiés</option>
               </select>
             </label>
             {loop && <div className="grid gap-2 rounded-lg border border-border p-3">
@@ -456,6 +514,7 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
             {routeError && <p role="alert">{routeError}</p>}
             {suggested && <>
               <p className="font-semibold">{suggested.km.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} km · {Math.max(1, Math.round(suggested.seconds / 60))} min</p>
+              {loop && (suggested.surface ? <SurfaceBar surface={suggested.surface} /> : <p className="text-xs text-muted-foreground">La répartition des revêtements est indisponible pour cette boucle.</p>)}
               <Button variant="outline" onClick={() => setRouteOpen(false)}>Voir sur la carte</Button>
               <form className="grid gap-2 rounded-lg border border-border p-3" onSubmit={saveItinerary}>
                 <label className="grid gap-1">Nom du trajet<input name="name" maxLength={80} required placeholder="Sortie du samedi" /></label>
