@@ -4,6 +4,19 @@ import { useTrackRecorder } from '@/features/crew/use-track-recorder';
 import { createRideSpeed } from '@/features/crew/ride-speed';
 import { metersFromRoute, readStops } from '@/features/crew/tracks';
 import { livePilots } from '@/features/crew/live-location';
+import { accelerationG, accumulateG, readAccelerationStats } from '@/features/crew/ride-telemetry';
+
+it('summarizes GPS acceleration and braking by magnitude, ignoring long gaps', () => {
+  const accelerating = accelerationG(0, 36, 2000)!;
+  const braking = accelerationG(36, 0, 1000)!;
+  expect(accelerating).toBeGreaterThan(0);
+  expect(braking).toBeLessThan(0);
+  expect(accelerationG(36, 0, 5000)).toBeUndefined();
+  const stats = accumulateG(accumulateG(undefined, accelerating, 2000), braking, 1000);
+  expect(readAccelerationStats(stats)).toEqual(stats);
+  expect(stats.max).toBeCloseTo(Math.abs(braking));
+  expect(stats.weightedSum / stats.milliseconds).toBeCloseTo(20 / 3 / 9.81);
+});
 
 it('shows only current positions and deduplicates a pilot sharing from two devices', () => {
   const position = (id: string, pilot: string, expires: number) => ({

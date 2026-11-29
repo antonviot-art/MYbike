@@ -99,8 +99,20 @@ export default function MapView({ points, segments, markers, focus, focusGroup =
 
   useEffect(() => {
     const group = layer.current;
-    if (!group) return;
+    const instance = map.current;
+    if (!group || !instance) return;
+    let openPopup: L.Popup | undefined;
+    group.eachLayer(item => {
+      const popup = item.getPopup();
+      if (popup?.isOpen()) openPopup = popup;
+    });
     group.clearLayers();
+    if (openPopup) {
+      const autoPan = openPopup.options.autoPan;
+      openPopup.options.autoPan = false;
+      openPopup.openOn(instance);
+      openPopup.options.autoPan = autoPan;
+    }
     const styles = getComputedStyle(document.documentElement);
     const color = styles.getPropertyValue('--primary').trim();
     for (const marker of markers) {

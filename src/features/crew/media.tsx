@@ -29,6 +29,7 @@ type MediaItem = {
   author?: string | null | undefined;
   authorName?: string;
   link?: string | undefined;
+  rideOnly?: boolean;
   storyUntil?: number;
   music?: string | undefined;
   musicId?: string | undefined;
@@ -115,21 +116,21 @@ function MediaGallery({ initialRide, initialPost }: { initialRide: string | unde
 
   useEffect(() => {
     let active = true;
-    const media = records.filter(record => record.kind === 'media' && (!record.payload['storyUntil'] || Number(record.payload['storyUntil']) > Date.now()));
+    const media = records.filter(record => record.kind === 'media' && (record.payload['rideOnly'] !== true || record.id === initialPost) && (!record.payload['storyUntil'] || Number(record.payload['storyUntil']) > Date.now()));
     void Promise.allSettled(media.map(async ({ id, payload, author_id }): Promise<MediaItem> => ({
       id, url: await resolveMedia(String(payload['preview'])), original: String(payload['original']),
       title: String(payload['title']), date: String(payload['date']), session: String(payload['session']),
       video: Boolean(payload['video']), visibility: String(payload['visibility'] ?? 'public'),
       description: String(payload['description'] ?? ''), place: String(payload['place'] ?? ''), gps: coordinates(payload['gps']),
       author: author_id, authorName: String(payload['authorName'] || 'Pilote'),
-      link: webLink(payload['link']), storyUntil: Number(payload['storyUntil']) || 0,
+      link: webLink(payload['link']), storyUntil: Number(payload['storyUntil']) || 0, rideOnly: payload['rideOnly'] === true,
       music: typeof payload['music'] === 'string' ? payload['music'] : undefined,
       musicId: typeof payload['musicId'] === 'string' ? payload['musicId'] : undefined,
     }))).then(results => {
       if (active) setExtra(results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []));
     });
     return () => { active = false; };
-  }, [records]);
+  }, [records, initialPost]);
 
   useEffect(() => {
     if (!user) return;
@@ -153,7 +154,7 @@ function MediaGallery({ initialRide, initialPost }: { initialRide: string | unde
   const storyIndex = stories.findIndex(item => item.id === selected?.id);
   const previousStory = storyIndex > 0 ? stories[storyIndex - 1] : undefined;
   const nextStory = storyIndex >= 0 ? stories[storyIndex + 1] : undefined;
-  const all = [...(user ? [] : demo), ...extra.filter(item => !item.storyUntil)];
+  const all = [...(user ? [] : demo), ...extra.filter(item => !item.storyUntil && !item.rideOnly)];
   const items = all.filter(item => filter === 'Toutes les sorties' || item.session === filter)
     .sort((a, b) => sort === 'recent' ? b.date.localeCompare(a.date) : a.date.localeCompare(b.date));
 
@@ -168,6 +169,7 @@ function MediaGallery({ initialRide, initialPost }: { initialRide: string | unde
     if (rawLink && !link) { toast.error('Ajoute un lien qui commence par https://.'); return; }
     const story = publishing === 'story';
     const ride = story ? undefined : rides.find(item => item.id === fields.get('ride'));
+    const rideOnly = Boolean(ride && !fields.has('publishToMedia'));
     const includeGps = fields.has('gps');
     setBusy(true);
     try {
@@ -178,7 +180,7 @@ function MediaGallery({ initialRide, initialPost }: { initialRide: string | unde
       for (const file of files) {
         const video = file.type.startsWith('video/');
         const extension = file.name.split('.').at(-1)?.match(/^[a-z\d]{1,8}$/i)?.[0] ?? (video ? 'mp4' : 'jpg');
-        const gps = !video ? (ride && photoPoint ? photoPoint : includeGps ? await photoGps(file) : undefined) : undefined;
+        const gps = !video ? (ride && photoPoint ? photoPoint : ride || includeGps ? await photoGps(file) : undefined) : undefined;
         let previewBlob: Blob | undefined;
         if (!video) {
           const image = await loadPhoto(file);
@@ -198,7 +200,7 @@ function MediaGallery({ initialRide, initialPost }: { initialRide: string | unde
           original, preview, title: file.name, date: new Date().toISOString().slice(0, 10),
           session: ride ? String(ride.payload['name'] ?? 'Parcours') : 'Nouvelle sortie',
           video, visibility, description, place, authorName: name, ...(gps ? { gps } : {}),
-          ...(ride ? { rideId: ride.id } : {}), ...(link ? { link } : {}),
+          ...(ride ? { rideId: ride.id, rideOnly } : {}), ...(link ? { link } : {}),
           ...(story ? { storyUntil: Date.now() + 86400000, ...(track ? { musicId: track.id } : {}) } : {}),
         });
         setFiles(pending => pending.filter(item => item !== file));
@@ -269,7 +271,7 @@ function MediaGallery({ initialRide, initialPost }: { initialRide: string | unde
     </div>
     <Dialog open={Boolean(publishing)} onOpenChange={open => { if (!open && !busy) setPublishing(undefined); }}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto">
-        <DialogTitle>{publishing === 'story' ? 'Ajouter une story' : 'Nouvelle publication'}</DialogTitle>
+        <DialogTitle>{publishing === 'story' ? 'Ajouter une story' : initialRide ? 'Ajouter des photos au parcours' : 'Nouvelle publication'}</DialogTitle>
         <DialogDescription>{publishing === 'story' ? 'Ta story reste dans le fil pendant 24 heures.' : 'Ajoute tes photos ou vidéos, et un lien si tu veux.'}</DialogDescription>
         <form className="grid gap-3" onSubmit={publish}>
           <label className="grid gap-1">Photos ou vidéos<input type="file" className="w-full" accept="image/*,video/*,.heic,.heif" multiple disabled={busy}
@@ -285,6 +287,7 @@ function MediaGallery({ initialRide, initialPost }: { initialRide: string | unde
             </select>
           </label>}
           {publishing === 'post' && rideId && photoRoute.length > 0 && <div className="grid gap-2">
+            <p className="text-sm text-muted-foreground">Les photos avec une position GPS apparaissent sur le parcours. Si ta photo n’a pas de position, place-la sur la carte.</p>
             <Button type="button" size="sm" variant="outline" onClick={() => setChoosingPoint(!choosingPoint)}>
               <MapPin /> {choosingPoint ? 'Masquer la carte' : 'Placer les photos sur la carte'}
             </Button>
@@ -295,7 +298,8 @@ function MediaGallery({ initialRide, initialPost }: { initialRide: string | unde
             </>}
             {photoPoint && <Button type="button" variant="ghost" size="sm" onClick={() => setPhotoPoint(undefined)}>Retirer le repère des photos</Button>}
           </div>}
-          <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="gps" defaultChecked={Boolean(initialRide)} /> Afficher les coordonnées GPS des photos JPEG qui en contiennent</label>
+          {publishing === 'post' && rideId && <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="publishToMedia" defaultChecked={!initialRide} /> Publier aussi dans Médias</label>}
+          {!rideId && <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="gps" /> Afficher les coordonnées GPS des photos JPEG qui en contiennent</label>}
           {user && <label className="grid gap-1">Visibilité<select value={visibility} onChange={event => setVisibility(event.target.value)} disabled={busy}>
             <option value="public">Public sur MYbike</option><option value="friends">Amis seulement</option>
           </select></label>}

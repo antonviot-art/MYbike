@@ -325,6 +325,10 @@ input:focus, textarea:focus { outline: 1px solid var(--primary); }
 .ride-dashboard[data-map-side=before] .ride-dashboard-stats { order: 2; }
 .ride-dashboard-stats { min-width: 0; min-height: 0; overflow-y: auto; align-content: center; container-type: inline-size; }
 .ride-dashboard-stats select { padding: 6px; }
+.ride-dashboard-compact .ride-dashboard-stats { gap: 5px; padding: max(8px, env(safe-area-inset-top)) 8px 8px; align-content: start; }
+.ride-dashboard-compact .ride-dashboard-stats select { padding: 3px; font-size: .75rem; }
+.ride-dashboard-compact .ride-dashboard-stats button { min-height: 30px; height: auto; padding: 4px 8px; }
+.ride-dashboard-compact .ride-speed { padding: 0 4px; }
 .ride-dashboard .ride-speed > span:nth-child(2) { font-size: clamp(3rem, 19cqw, 6rem); }
 .ride-dashboard[data-layout=map] .ride-speed > span:nth-child(2) { font-size: clamp(2.7rem, 16cqw, 4.25rem); }
 .ride-dashboard[data-layout=speed] .ride-speed > span:nth-child(2) { font-size: clamp(3.5rem, 28cqw, 9rem); }

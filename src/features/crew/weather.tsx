@@ -103,17 +103,17 @@ export function Weather({ demo }: { demo: boolean }) {
             </dl>
             <details className="mt-4 rounded-xl border p-3">
               <summary className="cursor-pointer font-medium">Ouvrir la météo des 7 prochains jours</summary>
-              <div className="mt-3 flex snap-x gap-2 overflow-x-auto pb-2">
+              <ul className="mt-3 grid gap-2">
                 {reading.daily.time.slice(1, 8).map((day, offset) => {
                   const index = offset + 1;
-                  return <div key={day} className="min-w-28 snap-start rounded-lg bg-background p-3 text-sm">
+                  return <li key={day} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 rounded-lg bg-background p-3 text-sm">
                     <strong className="capitalize">{new Date(day + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric' })}</strong>
                     {(reading.daily.weather_code[index] ?? 0) >= 51 ? <CloudRain size={18} aria-label="Précipitations" /> : <CloudSun size={18} aria-label="Temps sec" />}
                     <p>{Math.round(reading.daily.temperature_2m_min[index] ?? 0)}° / {Math.round(reading.daily.temperature_2m_max[index] ?? 0)}°</p>
-                    <p className="text-muted-foreground">Pluie {reading.daily.precipitation_probability_max[index] ?? '–'} %</p>
-                  </div>;
+                    <p className="col-span-full text-xs text-muted-foreground">Pluie {reading.daily.precipitation_probability_max[index] ?? '–'} %</p>
+                  </li>;
                 })}
-              </div>
+              </ul>
             </details>
             <a className="mt-4 inline-block text-xs underline text-muted-foreground" href="https://open-meteo.com/">Données Open-Meteo</a>
           </>

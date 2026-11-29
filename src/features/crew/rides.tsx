@@ -4,6 +4,7 @@ import { Bookmark, Circle, Flag, Gauge, ImagePlus, MapPin, Maximize, Route, Shar
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { PocketScreen } from './pocket-screen';
+import { formatG, type AccelerationStats } from './ride-telemetry';
 import { useCrew } from './context';
 import { CrewShell } from './shell';
 import { kilometers, metersBetween, readSegments, trackDistance, type TrackPoint, type TrackStop } from './tracks';
@@ -54,9 +55,10 @@ function DifficultyOptions({ placeholder }: { placeholder: string }) {
 const terrains = ['Route', 'Cross', 'Enduro'] as const;
 const dashboardLayoutKey = 'mybike:dashboard-layout';
 
-export function RideStats({ distance, duration, motion, maxSpeed }: {
+export function RideStats({ distance, duration, motion, maxSpeed, accelerationStats }: {
   distance: number; duration: number; motion?: { meters: number; milliseconds: number } | undefined;
   maxSpeed?: number | undefined;
+  accelerationStats?: AccelerationStats | undefined;
 }) {
   const formatDuration = (ms: number) => Math.floor(ms / 60000) + ' min ' + Math.floor(ms / 1000) % 60 + ' s';
   const formatSpeed = (kmh: number) => Number.isFinite(kmh) && kmh >= 0 ? kmh.toFixed(1).replace('.', ',') + ' km/h' : '—';
@@ -67,6 +69,10 @@ export function RideStats({ distance, duration, motion, maxSpeed }: {
     <div><dt>Vitesse max GPS</dt><dd>{formatSpeed(maxSpeed ?? NaN)}</dd></div>
     <div><dt>Moyenne en mouvement</dt><dd>{formatSpeed(motion ? motion.meters * 3600 / motion.milliseconds : NaN)}</dd></div>
     <div><dt>Moyenne sur la sortie</dt><dd>{formatSpeed(distance * 3600 / duration)}</dd></div>
+    {accelerationStats && <>
+      <div><dt>Accélération moyenne estimée</dt><dd>{formatG(accelerationStats.weightedSum / accelerationStats.milliseconds)}</dd></div>
+      <div><dt>Pic d’accélération estimé</dt><dd>{formatG(accelerationStats.max)}</dd></div>
+    </>}
   </dl>;
 }
 
@@ -75,7 +81,7 @@ export function TrackMap({ segments, position, stops = [], follow = false, pilot
   comparison?: TrackPoint[] | undefined;
   initialPosition?: InitialPosition | undefined;
   onPoint?: (lat: number, lng: number) => void;
-  photoMarkers?: { lat: number; lng: number; label: string; category: string; url?: string }[];
+  photoMarkers?: { lat: number; lng: number; label: string; category: string; url?: string; photo?: string }[];
 }) {
   const ownPosition = position ? { lat: position.point[0], lng: position.point[1], accuracy: position.accuracy } : initialPosition;
   const markers = [
@@ -173,7 +179,7 @@ function TrackCard({ record, authors }: { record: CrewRecord; authors: boolean }
   }
 
   return <article className="ride-record" id={anchor}>
-    <details ref={detail} onToggle={event => setOpen(event.currentTarget.open)}>
+    <details ref={detail} className="[overflow-anchor:none]" onToggle={event => setOpen(event.currentTarget.open)}>
       <summary className="cursor-pointer font-semibold"><Route className="mr-2 inline text-primary" size={18} />{title}</summary>
       {open && <div className="mt-3"><TrackMap segments={segments} /></div>}
     </details>
@@ -341,7 +347,7 @@ function RideRecorder() {
       const visibility = form.get('visibility') === 'public' ? 'public' : 'private';
       const id = await add('ride-track', { visibility, name: title, description, pilot: name, ...(vehicle ? { vehicleId: vehicle.id } : {}), place: String(form.get('place') ?? '').trim(),
         difficulty: readDifficulty(form.get('difficulty')) ? Number(form.get('difficulty')) : null,
-        terrain: terrains.find(item => item === form.get('terrain')), communityTrail: form.has('communityTrail'), segments: draft.segments, distance: draft.distance, duration: draft.duration, motion: draft.motion, maxSpeed: draft.maxSpeed, stops: draft.stops });
+        terrain: terrains.find(item => item === form.get('terrain')), communityTrail: form.has('communityTrail'), segments: draft.segments, distance: draft.distance, duration: draft.duration, motion: draft.motion, maxSpeed: draft.maxSpeed, accelerationStats: draft.accelerationStats, stops: draft.stops });
       draft.clear();
       target.reset();
       setSavedRideId(id);
@@ -380,7 +386,7 @@ function RideRecorder() {
       </div>
     </nav>
     {draft.recording && <PocketScreen open={pocket} onChange={setPocket} />}
-    {dashboard && !pocket && <section className="ride-dashboard" data-layout={dashboardLayout} data-map-side={mapSide} aria-label="Tableau de bord du parcours" onKeyDown={event => { if (event.key === 'Escape') setDashboard(false); }}>
+    {dashboard && !pocket && <section className="ride-dashboard ride-dashboard-compact" data-layout={dashboardLayout} data-map-side={mapSide} aria-label="Tableau de bord du parcours" onKeyDown={event => { if (event.key === 'Escape') setDashboard(false); }}>
       <div className="ride-dashboard-stats">
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <Button size="icon" variant="outline" autoFocus aria-label="Fermer le tableau de bord" onClick={() => setDashboard(false)}><X /></Button>
@@ -408,12 +414,14 @@ function RideRecorder() {
           <div><dt>Vitesse max</dt><dd className="font-semibold">{draft.maxSpeed === undefined ? '—' : Math.round(draft.maxSpeed) + ' km/h'}</dd></div>
           <div><dt>Accélération GPS estimée</dt><dd className="font-semibold">{draft.acceleration === undefined ? '—' : draft.acceleration.toFixed(2) + ' g'}</dd></div>
         </dl>}
-        {user && <p className="text-sm text-muted-foreground">{pilotCount}</p>}
-        {pilotFocusButton}
-        {loopButton}
-        {draft.recording && <Button variant="outline" onClick={() => setPocket(true)}>Écran noir · Mode poche</Button>}
-        {dashboard && finishedLoop && <Button variant="outline" onClick={() => setDashboard(false)}>Enregistrer la boucle tracée</Button>}
-        {draft.recording && <Button onClick={stopRide}><Square /> Arrêter</Button>}
+        <div className="flex flex-wrap items-center justify-center gap-1.5">
+          {pilots.length > 0 && <p className="text-xs text-muted-foreground">{pilotCount}</p>}
+          {pilotFocusButton}
+          {loopButton}
+          {draft.recording && <Button size="sm" variant="outline" onClick={() => setPocket(true)}>Écran noir · Mode poche</Button>}
+          {finishedLoop && <Button size="sm" variant="outline" onClick={() => setDashboard(false)}>Enregistrer la boucle tracée</Button>}
+          {draft.recording && <Button size="sm" onClick={stopRide}><Square /> Arrêter</Button>}
+        </div>
       </div>
       {mapSide !== 'hidden' && <TrackMap segments={draft.segments} position={draft.position} initialPosition={initialPosition} stops={draft.stops} pilots={pilots} focusPilots={focusPilots && pilots.length > 0} />}
     </section>}
@@ -477,7 +485,7 @@ function RideRecorder() {
         <input name="label" className="flex-1" placeholder="Ex. Pause ou rendez-vous" aria-label="Nom du repère" maxLength={80} required />
         <Button>Enregistrer le repère</Button>
       </form>}
-      {!draft.recording && canSave && <RideStats distance={draft.distance} duration={draft.duration} motion={draft.motion} maxSpeed={draft.maxSpeed} />}
+      {!draft.recording && canSave && <RideStats distance={draft.distance} duration={draft.duration} motion={draft.motion} maxSpeed={draft.maxSpeed} accelerationStats={draft.accelerationStats} />}
       {!draft.recording && canSave && <form onSubmit={publish} className="grid gap-2">
         <input name="title" aria-label="Nom du parcours" placeholder="Nom du parcours" required maxLength={80} />
         <textarea name="description" aria-label="Description du parcours" placeholder="Description (facultative)" maxLength={600} />

@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { metersBetween, readSegments, readStops, trackDistance, type TrackPoint, type TrackStop } from './tracks';
 import { createRideSpeed, type SpeedReading } from './ride-speed';
 import { readGpxTrack } from './gpx-track';
+import { accelerationG, accumulateG, readAccelerationStats, type AccelerationStats } from './ride-telemetry';
 
 const maxPoints = 12000;
 
@@ -18,6 +19,7 @@ export function useTrackRecorder(key: string, onGoodFix?: (point: TrackPoint, ti
   const [maxSpeed, setMaxSpeed] = useState<number>();
   const [position, setPosition] = useState<{ point: TrackPoint; accuracy: number }>();
   const [acceleration, setAcceleration] = useState<number>();
+  const gStats = useRef<AccelerationStats | undefined>(undefined);
   const [stops, setStops] = useState<TrackStop[]>([]);
   const savedStops = useRef<TrackStop[]>([]);
   const moving = useRef({ milliseconds: 0, meters: 0 });
@@ -39,6 +41,7 @@ export function useTrackRecorder(key: string, onGoodFix?: (point: TrackPoint, ti
         setMaxSpeed(peak.current);
         setStops(savedStops.current);
         setMotion(moving.current);
+        gStats.current = readAccelerationStats(draft.accelerationStats);
         setSegments(data.current);
         setDuration(durationRef.current);
       }
@@ -54,6 +57,7 @@ export function useTrackRecorder(key: string, onGoodFix?: (point: TrackPoint, ti
         stops: savedStops.current,
         motion: moving.current,
         maxSpeed: peak.current,
+        accelerationStats: gStats.current,
       }));
     } catch { /* The current session still holds the route. */ }
   }
@@ -102,8 +106,9 @@ export function useTrackRecorder(key: string, onGoodFix?: (point: TrackPoint, ti
       }
       if (reading && previousMotion) {
         const milliseconds = timestamp - previousMotion.time;
-        const estimate = (reading.kmh - previousMotion.kmh) / 3.6 / (milliseconds / 1000) / 9.81;
-        setAcceleration(milliseconds >= 500 && milliseconds <= 4000 && Math.abs(estimate) <= 2 ? estimate : undefined);
+        const estimate = accelerationG(previousMotion.kmh, reading.kmh, milliseconds);
+        setAcceleration(estimate);
+        if (estimate !== undefined) gStats.current = accumulateG(gStats.current, estimate, milliseconds);
         const average = (previousMotion.kmh + reading.kmh) / 2;
         if (milliseconds <= 7000 && average >= 3.6) {
           moving.current = {
@@ -202,6 +207,7 @@ export function useTrackRecorder(key: string, onGoodFix?: (point: TrackPoint, ti
     setStops([]);
     setMotion(moving.current);
     peak.current = undefined;
+    gStats.current = undefined;
     setMaxSpeed(undefined);
     setSegments([]);
     setDuration(0);
@@ -231,5 +237,5 @@ export function useTrackRecorder(key: string, onGoodFix?: (point: TrackPoint, ti
     persist();
   }
 
-  return { segments, distance: trackDistance(segments), duration, recording, accuracy, speed: speedReading?.kmh, maxSpeed, acceleration, speedSource: speedReading?.source, position, motion, stops, addStop, start, stop, clear, importGpx };
+  return { segments, distance: trackDistance(segments), duration, recording, accuracy, speed: speedReading?.kmh, maxSpeed, acceleration, accelerationStats: gStats.current, speedSource: speedReading?.source, position, motion, stops, addStop, start, stop, clear, importGpx };
 }

@@ -10,7 +10,8 @@ import { DifficultyBadge, RideFavorite, RideStats, TrackMap } from './rides';
 import { createRideSpeed } from './ride-speed';
 import type { RouteManeuver, SuggestedRide } from './valhalla.server';
 import type { livePilots } from './live-location';
-import { metersBetween, routeProgress, readSegments, readStops, type TrackPoint } from './tracks';
+import { kilometers, metersBetween, routeProgress, readSegments, readStops, type TrackPoint } from './tracks';
+import { accelerationG, accumulateG, formatG, readAccelerationStats, type AccelerationStats } from './ride-telemetry';
 import { CircuitRecorder, formatLap, LapComparison, LapResults, readLapTimes, readPocketSessions } from './circuit-recorder';
 import type { CrewRecord } from './data';
 import { PrivateRidePhotos } from './private-ride-photos';
@@ -53,6 +54,8 @@ export function RideDetail({ ride, photos, start, convoy }: {
   const [voice, setVoice] = useState(false);
   const [voiceAvailable, setVoiceAvailable] = useState(false);
   const [speed, setSpeed] = useState<number>();
+  const [telemetryOpen, setTelemetryOpen] = useState(false);
+  const [guideTelemetry, setGuideTelemetry] = useState<{ duration: number; distance: number; maxSpeed?: number | undefined; stats?: AccelerationStats | undefined }>({ duration: 0, distance: 0 });
   const lastSpoken = useRef<number | undefined>(undefined);
   const [downloadingMap, setDownloadingMap] = useState(false);
   const title = String(payload['name'] ?? 'Parcours');
@@ -64,13 +67,40 @@ export function RideDetail({ ride, photos, start, convoy }: {
     if (!navigator.geolocation) { setError('GPS indisponible sur cet appareil.'); setFollowing(false); return; }
     let active = true;
     const estimateSpeed = createRideSpeed();
+    const started = Date.now();
+    let distance = 0;
+    let maxSpeed: number | undefined;
+    let stats: AccelerationStats | undefined;
+    let previous: { point: TrackPoint; time: number; speed?: number | undefined } | undefined;
+    const updateTelemetry = () => setGuideTelemetry({ duration: Date.now() - started, distance, maxSpeed, stats });
+    updateTelemetry();
+    const ticker = window.setInterval(updateTelemetry, 1000);
     let timeout: number | undefined;
     const id = navigator.geolocation.watchPosition(({ coords, timestamp }) => {
       if (active) {
         const point: TrackPoint = [coords.latitude, coords.longitude];
         setPosition({ point, accuracy: coords.accuracy });
         window.clearTimeout(timeout);
-        setSpeed(estimateSpeed({ point, timestamp, accuracy: coords.accuracy, reported: coords.speed })?.kmh);
+        const kmh = estimateSpeed({ point, timestamp, accuracy: coords.accuracy, reported: coords.speed })?.kmh;
+        setSpeed(kmh);
+        if (kmh !== undefined) maxSpeed = Math.max(maxSpeed ?? 0, kmh);
+        if (coords.accuracy <= 35 && point.every(Number.isFinite)) {
+          if (previous && timestamp > previous.time) {
+            const elapsed = timestamp - previous.time;
+            const moved = metersBetween(previous.point, point);
+            if (elapsed > 7000) previous.point = point;
+            else if (moved >= Math.max(4, coords.accuracy / 2) && moved <= elapsed / 1000 * 70 + 35) {
+              distance += moved;
+              previous.point = point;
+            }
+            if (previous.speed !== undefined && kmh !== undefined) {
+              const estimate = accelerationG(previous.speed, kmh, elapsed);
+              if (estimate !== undefined) stats = accumulateG(stats, estimate, elapsed);
+            }
+          }
+          if (!previous || timestamp > previous.time) previous = { point: previous?.point ?? point, time: timestamp, speed: kmh };
+        } else previous = undefined;
+        updateTelemetry();
         timeout = window.setTimeout(() => setSpeed(undefined), 7000);
         setError('');
       }
@@ -79,7 +109,7 @@ export function RideDetail({ ride, photos, start, convoy }: {
       setError(failure.code === 1 ? 'Autorise la localisation pour suivre la trace.' : 'En attente d’un meilleur signal GPS.');
       if (failure.code === 1) setFollowing(false);
     }, { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 });
-    return () => { active = false; window.clearTimeout(timeout); navigator.geolocation.clearWatch(id); };
+    return () => { active = false; window.clearInterval(ticker); window.clearTimeout(timeout); navigator.geolocation.clearWatch(id); };
   }, [following]);
 
   const motion = payload['motion'] as { meters?: unknown; milliseconds?: unknown } | undefined;
@@ -137,6 +167,7 @@ export function RideDetail({ ride, photos, start, convoy }: {
     const point = readSegments([[photo.payload['gps']]])[0]?.[0];
     return point ? [{ lat: point[0], lng: point[1], category: 'photo',
       label: String(photo.payload['description'] || 'Voir la photo'),
+      ...(typeof photo.payload['preview'] === 'string' ? { photo: photo.payload['preview'] } : {}),
       url: '/medias?post=' + encodeURIComponent(photo.id) }] : [];
   });
   async function goBackToStart() {
@@ -189,13 +220,19 @@ export function RideDetail({ ride, photos, start, convoy }: {
   const maxSpeed = typeof payload['maxSpeed'] === 'number' ? payload['maxSpeed'] : undefined;
 
   return <>
-    {dashboard && <section className="ride-dashboard" data-layout="balanced" aria-label="Compteur et guidage" onKeyDown={event => { if (event.key === 'Escape') { if (convoy) convoy.onClose(); else setDashboard(false); } }}>
+    {dashboard && <section className="ride-dashboard ride-dashboard-compact" data-layout="balanced" aria-label="Compteur et guidage" onKeyDown={event => { if (event.key === 'Escape') { if (convoy) convoy.onClose(); else setDashboard(false); } }}>
       <div className="ride-dashboard-stats">
         <div className="flex w-full items-center justify-between gap-2">
           <Button variant="outline" size="icon" autoFocus aria-label="Fermer le compteur" onClick={() => { if (convoy) convoy.onClose(); else setDashboard(false); }}><X /></Button>
+          <Button size="sm" variant={telemetryOpen ? 'secondary' : 'ghost'} aria-pressed={telemetryOpen} onClick={() => setTelemetryOpen(!telemetryOpen)}>{telemetryOpen ? 'Vitesse' : 'Télémétrie'}</Button>
           {voiceAvailable && steps.length > 0 && <Button size="sm" variant={voice ? 'default' : 'outline'} aria-pressed={voice} onClick={() => { lastSpoken.current = undefined; setVoice(!voice); }}><Volume2 /> Voix</Button>}
         </div>
-        <div className="ride-speed"><Gauge size={24} aria-hidden="true" /><span className="font-display font-bold tabular-nums">{speed === undefined ? '—' : Math.round(speed)}</span><span className="text-sm">km/h</span></div>
+        {telemetryOpen ? <dl className="grid w-full grid-cols-2 gap-2 text-sm">
+          <div><dt>Durée du guidage</dt><dd className="font-semibold">{Math.floor(guideTelemetry.duration / 60000)} min {Math.floor(guideTelemetry.duration / 1000) % 60} s</dd></div>
+          <div><dt>Distance parcourue</dt><dd className="font-semibold">{kilometers(guideTelemetry.distance)}</dd></div>
+          <div><dt>Vitesse max GPS</dt><dd className="font-semibold">{guideTelemetry.maxSpeed === undefined ? '—' : Math.round(guideTelemetry.maxSpeed) + ' km/h'}</dd></div>
+          <div><dt>Moyenne / pic estimés</dt><dd className="font-semibold">{formatG(guideTelemetry.stats && guideTelemetry.stats.weightedSum / guideTelemetry.stats.milliseconds)} / {formatG(guideTelemetry.stats?.max)}</dd></div>
+        </dl> : <div className="ride-speed"><Gauge size={24} aria-hidden="true" /><span className="font-display font-bold tabular-nums">{speed === undefined ? '—' : Math.round(speed)}</span><span className="text-sm">km/h</span></div>}
         <div className="grid justify-items-center gap-1 text-center">
           <TurnIcon size={34} aria-hidden="true" />
           <strong className={offRoute ? 'text-primary' : ''}>{error || (offRoute ? 'Hors de la trace · ' + Math.round(progress.distance) + ' m'
@@ -229,7 +266,7 @@ export function RideDetail({ ride, photos, start, convoy }: {
         <div hidden={!racing}><CircuitRecorder blocked={following} circuit={ride} onExit={() => setRacing(false)} /></div>
         {readPocketSessions(payload['pocketSessions']).map((session, index) => <CircuitSession key={index} payload={session} />)}
       </>}
-      <RideStats distance={Number(payload['distance']) || 0} duration={Number(payload['duration']) || 0} motion={motionStats} maxSpeed={maxSpeed} />
+      <RideStats distance={Number(payload['distance']) || 0} duration={Number(payload['duration']) || 0} motion={motionStats} maxSpeed={maxSpeed} accelerationStats={readAccelerationStats(payload['accelerationStats'])} />
     </section>
     {publicCircuit && <section className="ride-record grid gap-4">
       <h3 className="text-lg font-semibold">Classement de la boucle</h3>
