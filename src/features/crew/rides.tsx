@@ -1,9 +1,9 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ClientOnly, Link } from '@tanstack/react-router';
-import { Bookmark, Circle, Flag, Gauge, MapPin, Maximize, Route, Share2, Square, X } from 'lucide-react';
+import { Bookmark, Circle, Flag, Gauge, ImagePlus, MapPin, Maximize, Route, Share2, Square, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { PocketScreen } from './pocket-screen';
 import { useCrew } from './context';
 import { CrewShell } from './shell';
 import { kilometers, metersBetween, readSegments, trackDistance, type TrackPoint, type TrackStop } from './tracks';
@@ -185,6 +185,7 @@ function TrackCard({ record, authors }: { record: CrewRecord; authors: boolean }
     {description && <p className="mt-2 whitespace-pre-wrap break-words">{description}</p>}
     <div className="mt-3 flex flex-wrap gap-2">
       <Button asChild size="sm"><Link to="/parcours/$rideId" params={{ rideId: record.id }}><Route /> {payload['circuit'] === true ? 'Ouvrir la boucle' : 'Refaire ce parcours'}</Link></Button>
+      {editable && <Button asChild variant="outline" size="sm"><Link to="/parcours/$rideId" params={{ rideId: record.id }} hash="photos-sortie"><ImagePlus /> Ajouter des photos</Link></Button>}
       <RideFavorite rideId={record.id} />
       {author && payload['visibility'] !== 'private' && <Button variant="outline" size="sm" onClick={share}><Share2 /> Partager</Button>}
       {editable && <Button variant="outline" size="sm" onClick={() => setMode(mode === 'edit' ? undefined : 'edit')}>Modifier</Button>}
@@ -243,9 +244,11 @@ function RideRecorder() {
   const [discard, setDiscard] = useState(false);
   const [dashboard, setDashboard] = useState(false);
   const [pocket, setPocket] = useState(false);
-  const [pocketPrompt, setPocketPrompt] = useState(false);
+  const [savedRideId, setSavedRideId] = useState<string>();
   const [focusPilots, setFocusPilots] = useState(false);
   const [dashboardLayout, setDashboardLayout] = useState<DashboardLayout>('balanced');
+  const [instrument, setInstrument] = useState<'speed' | 'telemetry'>('speed');
+  const [mapSide, setMapSide] = useState<'before' | 'after' | 'hidden'>('after');
   const [addingStop, setAddingStop] = useState(false);
   const [tab, setTab] = useState<'mine' | 'explore' | 'saved' | 'record' | 'loop'>('mine');
   const [importingGpx, setImportingGpx] = useState(false);
@@ -336,11 +339,12 @@ function RideRecorder() {
     setSaving(true);
     try {
       const visibility = form.get('visibility') === 'public' ? 'public' : 'private';
-      await add('ride-track', { visibility, name: title, description, pilot: name, ...(vehicle ? { vehicleId: vehicle.id } : {}), place: String(form.get('place') ?? '').trim(),
+      const id = await add('ride-track', { visibility, name: title, description, pilot: name, ...(vehicle ? { vehicleId: vehicle.id } : {}), place: String(form.get('place') ?? '').trim(),
         difficulty: readDifficulty(form.get('difficulty')) ? Number(form.get('difficulty')) : null,
         terrain: terrains.find(item => item === form.get('terrain')), communityTrail: form.has('communityTrail'), segments: draft.segments, distance: draft.distance, duration: draft.duration, motion: draft.motion, maxSpeed: draft.maxSpeed, stops: draft.stops });
       draft.clear();
       target.reset();
+      setSavedRideId(id);
       toast.success(visibility === 'private' ? 'Parcours privé enregistré sur cet appareil.' : user ? 'Parcours partagé sur ton profil.' : 'Parcours ajouté à cette démo.');
     } catch {
       toast.error('Le parcours n’a pas été partagé. Le brouillon est conservé.');
@@ -375,21 +379,8 @@ function RideRecorder() {
         </>}
       </div>
     </nav>
-    <Dialog open={pocketPrompt && draft.recording} onOpenChange={setPocketPrompt}>
-      <DialogContent>
-        <DialogTitle>Mode poche</DialogTitle>
-        <DialogDescription>L’écran devient noir et MYbike continue d’enregistrer. Baisse la luminosité avant de continuer et garde le téléphone déverrouillé.</DialogDescription>
-        <Button onClick={() => { setPocketPrompt(false); setPocket(true); }}>Continuer vers le mode poche</Button>
-      </DialogContent>
-    </Dialog>
-    <Dialog open={pocket && draft.recording} onOpenChange={setPocket}>
-      <DialogContent fullscreen hideCloseButton className="!bg-black">
-        <DialogTitle className="sr-only">Mode poche</DialogTitle>
-        <DialogDescription className="sr-only">Ton parcours continue à s’enregistrer.</DialogDescription>
-        <button type="button" className="absolute inset-x-0 bottom-0 mx-auto w-fit px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] text-xs text-zinc-500" onClick={() => setPocket(false)}>Quitter le mode poche</button>
-      </DialogContent>
-    </Dialog>
-    {dashboard && !pocket && <section className="ride-dashboard" data-layout={dashboardLayout} aria-label="Tableau de bord du parcours" onKeyDown={event => { if (event.key === 'Escape') setDashboard(false); }}>
+    {draft.recording && <PocketScreen open={pocket} onChange={setPocket} />}
+    {dashboard && !pocket && <section className="ride-dashboard" data-layout={dashboardLayout} data-map-side={mapSide} aria-label="Tableau de bord du parcours" onKeyDown={event => { if (event.key === 'Escape') setDashboard(false); }}>
       <div className="ride-dashboard-stats">
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <Button size="icon" variant="outline" autoFocus aria-label="Fermer le tableau de bord" onClick={() => setDashboard(false)}><X /></Button>
@@ -401,19 +392,34 @@ function RideRecorder() {
               <option value="speed">Plus de compteur</option>
             </select>
           </label>
+          <label className="flex items-center gap-2 text-sm">Carte
+            <select value={mapSide} onChange={event => setMapSide(event.currentTarget.value as typeof mapSide)}>
+              <option value="after">Après les données</option><option value="before">Avant les données</option><option value="hidden">Masquée</option>
+            </select>
+          </label>
         </div>
-        {dial}
-        <p>{kilometers(draft.distance)} · {duration}</p>
+        <div className="flex flex-wrap gap-1">
+          <Button size="sm" variant={instrument === 'speed' ? 'secondary' : 'ghost'} aria-pressed={instrument === 'speed'} onClick={() => setInstrument('speed')}>Vitesse</Button>
+          <Button size="sm" variant={instrument === 'telemetry' ? 'secondary' : 'ghost'} aria-pressed={instrument === 'telemetry'} onClick={() => setInstrument('telemetry')}>Télémétrie</Button>
+        </div>
+        {instrument === 'speed' ? <>{dial}<p>{kilometers(draft.distance)} · {duration}</p></> : <dl className="grid w-full max-w-sm grid-cols-2 gap-3 text-sm">
+          <div><dt>Durée</dt><dd className="font-semibold">{duration}</dd></div>
+          <div><dt>Distance</dt><dd className="font-semibold">{kilometers(draft.distance)}</dd></div>
+          <div><dt>Vitesse max</dt><dd className="font-semibold">{draft.maxSpeed === undefined ? '—' : Math.round(draft.maxSpeed) + ' km/h'}</dd></div>
+          <div><dt>Accélération GPS estimée</dt><dd className="font-semibold">{draft.acceleration === undefined ? '—' : draft.acceleration.toFixed(2) + ' g'}</dd></div>
+        </dl>}
         {user && <p className="text-sm text-muted-foreground">{pilotCount}</p>}
         {pilotFocusButton}
         {loopButton}
+        {draft.recording && <Button variant="outline" onClick={() => setPocket(true)}>Écran noir · Mode poche</Button>}
         {dashboard && finishedLoop && <Button variant="outline" onClick={() => setDashboard(false)}>Enregistrer la boucle tracée</Button>}
         {draft.recording && <Button onClick={stopRide}><Square /> Arrêter</Button>}
       </div>
-      <TrackMap segments={draft.segments} position={draft.position} initialPosition={initialPosition} stops={draft.stops} pilots={pilots} focusPilots={focusPilots && pilots.length > 0} />
+      {mapSide !== 'hidden' && <TrackMap segments={draft.segments} position={draft.position} initialPosition={initialPosition} stops={draft.stops} pilots={pilots} focusPilots={focusPilots && pilots.length > 0} />}
     </section>}
     <section hidden={tab !== 'record'} className="ride-record gap-4" style={{ display: tab === 'record' ? 'grid' : 'none' }}>
       <h2 className="text-xl font-semibold">Enregistrer un parcours</h2>
+      {!draft.recording && savedRideId && <Button asChild className="justify-self-start"><Link to="/parcours/$rideId" params={{ rideId: savedRideId }} hash="photos-sortie"><ImagePlus /> Ajouter des photos à ma sortie</Link></Button>}
       {vehicles.length > 0 && <label className="grid gap-1 text-sm">Moto de la sortie
         <select value={vehicleId} onChange={event => setVehicleId(event.currentTarget.value)}>
           <option value="">Aucune moto associée</option>
@@ -435,9 +441,9 @@ function RideRecorder() {
       <div className="flex flex-wrap gap-2">
         {draft.recording
           ? <Button onClick={stopRide}><Square /> Arrêter</Button>
-          : <Button onClick={() => { cancelLoop(); draft.start(); }} disabled={saving || circuitActive || importingGpx}><Circle /> {draft.segments.length ? 'Reprendre' : 'Démarrer'}</Button>}
+          : <Button onClick={() => { cancelLoop(); setSavedRideId(undefined); draft.start(); }} disabled={saving || circuitActive || importingGpx}><Circle /> {draft.segments.length ? 'Reprendre' : 'Démarrer'}</Button>}
         {draft.recording && <Button variant="outline" onClick={() => setDashboard(true)}><Maximize /> Tableau de bord</Button>}
-        {draft.recording && <Button variant="outline" onClick={() => setPocketPrompt(true)}>Mode poche</Button>}
+        {draft.recording && <Button variant="outline" onClick={() => setPocket(true)}>Écran noir · Mode poche</Button>}
         {loopButton}
         {draft.recording && <Button variant="outline" disabled={!draft.position || draft.position.accuracy > 35} onClick={() => setAddingStop(!addingStop)}><MapPin /> Ajouter un repère</Button>}
         {!draft.recording && draft.segments.length > 0 && <Button variant="ghost" disabled={saving} onClick={() => {
@@ -454,7 +460,7 @@ function RideRecorder() {
         </div>
       </form>}
       {!draft.recording && !draft.segments.length && <details className="rounded-xl border p-3">
-        <summary className="cursor-pointer font-medium">Enregistrer avec l’iPhone verrouillé</summary>
+        <summary className="cursor-pointer font-medium">Option GPX · iPhone verrouillé</summary>
         <div className="mt-3 grid gap-2 text-sm">
           <p>Démarre dans Open GPX Tracker et attends que ta position apparaisse, puis verrouille l’iPhone. À l’arrivée, arrête l’enregistrement et importe le fichier GPX ici.</p>
           <a href="https://apps.apple.com/fr/app/open-gpx-tracker/id984503772" target="_blank" rel="noreferrer" className="justify-self-start underline">Open GPX Tracker sur l’App Store</a>

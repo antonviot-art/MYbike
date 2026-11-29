@@ -11,6 +11,7 @@ import type { CrewRecord } from './data';
 import { useTrackRecorder } from './use-track-recorder';
 import { calculateGpxLaps, type LapSample, type LapTrace } from './circuit-gpx';
 import { GpxImport } from './gpx-import';
+import { PocketScreen } from './pocket-screen';
 
 export function readLapTimes(value: unknown) {
   return Array.isArray(value) ? value.filter((time): time is number => typeof time === 'number' && Number.isFinite(time) && time > 0) : [];
@@ -137,9 +138,11 @@ export function CircuitRecorder({ blocked, onActive, onExit, onCreated, circuit 
   const [laps, setLaps] = useState<number[]>([]);
   const [saving, setSaving] = useState(false);
   const [pocket, setPocket] = useState(false);
+  const [blackScreen, setBlackScreen] = useState(false);
   const [importing, setImporting] = useState(false);
   const [dashboard, setDashboard] = useState(false);
   const [showMap, setShowMap] = useState(true);
+  const [primary, setPrimary] = useState<'speed' | 'lap' | 'map'>('speed');
   const [clock, setClock] = useState(0);
   const draft = useTrackRecorder('mybike:circuit:' + (user?.id ?? 'demo') + ':' + (circuit?.id ?? 'new'), (point, timestamp, accuracy) => {
     if (accuracy > 18) return;
@@ -228,6 +231,7 @@ export function CircuitRecorder({ blocked, onActive, onExit, onCreated, circuit 
   useEffect(() => {
     if (!completed || !draft.recording) return;
     draft.stop();
+    setBlackScreen(false);
     navigator.vibrate?.([350, 150, 350]);
   }, [completed, draft.recording, draft.stop]);
 
@@ -273,6 +277,7 @@ export function CircuitRecorder({ blocked, onActive, onExit, onCreated, circuit 
     setSurface('');
     setDashboard(false);
     setPocket(false);
+    setBlackScreen(false);
     onExit?.();
   }
 
@@ -334,14 +339,15 @@ export function CircuitRecorder({ blocked, onActive, onExit, onCreated, circuit 
         ? gate.current ? 'Chrono actif · ' + laps.length + ' tour(s)' : 'Approche de la ligne de départ avec un signal GPS précis…'
         : gate.current ? 'Tour de référence en cours. Reviens à ton point de départ pour fermer la boucle.' : 'Attente d’un signal GPS précis…'}</p>
       <div className="flex flex-wrap gap-2">
-        {circuit && <Button onClick={draft.stop}><Flag /> Terminer la session</Button>}
+        {circuit && <Button onClick={() => { draft.stop(); setBlackScreen(false); }}><Flag /> Terminer la session</Button>}
+        <Button variant="outline" onClick={() => setBlackScreen(true)}>Écran noir · Mode poche</Button>
         <Button variant="outline" onClick={exitSession}>{circuit ? 'Annuler la session' : 'Annuler le tracé'}</Button>
       </div>
     </div> : !circuit ? (laps.length ? <p role="status">Boucle fermée. Donne-lui un nom pour l’enregistrer.</p>
       : <Button className="justify-self-start" disabled={blocked || saving} onClick={arm}><Flag /> Tracer la boucle</Button>)
     : <div className="flex flex-wrap items-end gap-2">
       {vehicles.length > 0 && <label className="grid gap-1 text-sm">Moto du chrono<select value={vehicleId} disabled={laps.length > 0} onChange={event => setVehicleId(event.currentTarget.value)}><option value="">Moto non renseignée</option>{vehicles.map(item => <option key={item.id} value={item.id}>{String(item.payload['name'] ?? 'Moto')}</option>)}</select></label>}
-      {circuitPoints && <Button variant="outline" aria-pressed={pocket} disabled={importing || saving || laps.length > 0} onClick={() => setPocket(!pocket)}>{pocket ? 'Chrono en direct' : 'Mode poche'}</Button>}
+      {circuitPoints && <Button variant="outline" aria-pressed={pocket} disabled={importing || saving || laps.length > 0} onClick={() => setPocket(!pocket)}>{pocket ? 'Chrono en direct' : 'Importer un GPX'}</Button>}
       {pocket ? <div className="grid w-full gap-2 text-sm">
         <p>Démarre une trace dans Open GPX Tracker avant la ligne, puis verrouille ton iPhone. Après ton dernier tour, exporte le GPX et importe-le ici pour calculer tes chronos.</p>
         <a href="https://apps.apple.com/fr/app/open-gpx-tracker/id984503772" target="_blank" rel="noreferrer" className="justify-self-start underline">Open GPX Tracker sur l’App Store</a>
@@ -382,7 +388,8 @@ export function CircuitRecorder({ blocked, onActive, onExit, onCreated, circuit 
     {!dashboard && controls}
     {!circuit && (draft.recording || laps.length > 0) && <TrackMap segments={draft.segments} position={draft.position} />}
     {circuit && <LapResults value={laps} />}
-    <Dialog open={dashboard} onOpenChange={setDashboard}>
+    {draft.recording && <PocketScreen open={blackScreen} onChange={setBlackScreen} />}
+    <Dialog open={dashboard && !(draft.recording && blackScreen)} onOpenChange={setDashboard}>
       <DialogContent fullscreen hideCloseButton className="circuit-dashboard">
         <header className="flex items-center justify-between gap-2">
           <DialogTitle>Compteur de boucle</DialogTitle>
@@ -394,11 +401,20 @@ export function CircuitRecorder({ blocked, onActive, onExit, onCreated, circuit 
           <strong className="text-4xl tabular-nums">{Number.isFinite(best) ? formatLap(best) : '—'}</strong>
           {delta && <p className="text-sm" role="status">Dernier tour · {delta} que ton record précédent</p>}
         </div>
-        <div className="circuit-dashboard-readout">
+        <div className="flex flex-wrap gap-2">
+          <label className="grid gap-1 text-sm">Affichage principal
+            <select value={primary} onChange={event => {
+              const next = event.currentTarget.value as typeof primary;
+              setPrimary(next);
+              if (next === 'map') setShowMap(true);
+            }}><option value="speed">Vitesse</option><option value="lap">Chrono</option><option value="map">Carte</option></select>
+          </label>
+          <Button size="sm" variant="outline" className="self-end" aria-pressed={showMap} onClick={() => setShowMap(!showMap)}><Map /> {showMap ? 'Masquer la carte' : 'Afficher la carte'}</Button>
+        </div>
+        <div className="circuit-dashboard-readout" data-primary={primary} data-map-hidden={!showMap}>
           <div className="grid content-start gap-2">
-            <div className="flex items-baseline gap-2"><strong className="text-4xl tabular-nums">{draft.speed === undefined ? '—' : Math.round(draft.speed)}</strong><span>km/h</span></div>
-            <p className="text-sm">Tour en cours <strong className="tabular-nums">{currentLap === undefined ? '—' : formatLap(currentLap)}</strong></p>
-            <Button size="sm" variant="ghost" className="justify-self-start" aria-pressed={showMap} onClick={() => setShowMap(!showMap)}><Map /> {showMap ? 'Masquer la carte' : 'Afficher la carte'}</Button>
+            <div className={primary === 'lap' ? 'order-2' : undefined}><strong className={primary === 'speed' ? 'text-5xl tabular-nums' : 'text-xl tabular-nums'}>{draft.speed === undefined ? '—' : Math.round(draft.speed)}</strong> km/h</div>
+            <p className="grid text-sm">Tour en cours <strong className={primary === 'lap' ? 'text-5xl tabular-nums' : 'text-xl tabular-nums'}>{currentLap === undefined ? '—' : formatLap(currentLap)}</strong></p>
           </div>
           {showMap && <div className="circuit-mini-map"><TrackMap segments={circuitPoints ? [circuitPoints] : draft.segments} position={draft.position} /></div>}
         </div>

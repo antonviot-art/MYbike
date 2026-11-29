@@ -4,7 +4,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { demoRecords, type CrewRecord } from './data';
 import { toast } from 'sonner';
 import { useLiveLocation } from './live-location';
-type Crew = { favoriteRides: string[]; toggleRideFavorite: (rideId: string) => void; records:CrewRecord[]; user:User|null; name:string; firstName:string; aerial:boolean; setAerial:(enabled:boolean)=>void; sharing:boolean; setSharing:(enabled:boolean)=>void; positionClock:number; locationStatus: ReturnType<typeof useLiveLocation>['status']; add:(kind:string,payload:Record<string,unknown>)=>Promise<void>; update:(id:string,payload:Record<string,unknown>)=>Promise<void>; remove:(id:string)=>Promise<void>; upload:(file:Blob,extension:string,folder?:string)=>Promise<string>; refresh:()=>Promise<void>; loading:boolean };
+type Crew = { favoriteRides: string[]; toggleRideFavorite: (rideId: string) => void; records:CrewRecord[]; user:User|null; name:string; firstName:string; aerial:boolean; setAerial:(enabled:boolean)=>void; sharing:boolean; setSharing:(enabled:boolean)=>void; positionClock:number; locationStatus: ReturnType<typeof useLiveLocation>['status']; add:(kind:string,payload:Record<string,unknown>)=>Promise<string | undefined>; update:(id:string,payload:Record<string,unknown>)=>Promise<void>; remove:(id:string)=>Promise<void>; upload:(file:Blob,extension:string,folder?:string)=>Promise<string>; refresh:()=>Promise<void>; loading:boolean };
 const emptyRecords: CrewRecord[] = [];
 const CrewContext=createContext<Crew|null>(null);
 export function CrewProvider({children}:{children:ReactNode}) {
@@ -101,17 +101,20 @@ export function CrewProvider({children}:{children:ReactNode}) {
 
  async function add(kind: string, payload: Record<string, unknown>) {
    if (kind === 'ride-track' && payload['visibility'] === 'private') {
-     savePrivateRoutes([...localRoutes, { id: crypto.randomUUID(), kind, payload, ...(userId ? { author_id: userId } : {}) }]);
-     return;
+     const id = crypto.randomUUID();
+     savePrivateRoutes([...localRoutes, { id, kind, payload, ...(userId ? { author_id: userId } : {}) }]);
+     return id;
    }
    if (!userId) {
-     changeRecords(items => [...items, { id: crypto.randomUUID(), kind, payload }]);
-     return;
+     const id = crypto.randomUUID();
+     changeRecords(items => [...items, { id, kind, payload }]);
+     return id;
    }
    const { data, error } = await supabase.from('group_records')
      .insert({ kind, payload: JSON.parse(JSON.stringify(payload)), author_id: userId }).select().single();
    if (error) throw error;
    if (data) changeRecords(items => items.some(item => item.id === data.id) ? items : [...items, data as CrewRecord]);
+   return data?.id as string | undefined;
  }
 
  async function update(id: string, payload: Record<string, unknown>) {

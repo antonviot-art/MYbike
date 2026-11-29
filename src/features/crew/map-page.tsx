@@ -11,6 +11,7 @@ import { livePilots } from './live-location';
 import { useInitialPosition } from './use-initial-position';
 import type { RoutePreference, SuggestedRide } from './valhalla.server';
 import { toast } from 'sonner';
+import { resizePhoto } from './photo-crop';
 import { connectCommunityTrails, loadMappedWays, unmappedTrails, type TrailBounds } from './community-trails';
 
 const noPoints: Point[] = [];
@@ -24,10 +25,11 @@ const categories = [
   { id: 'other', label: 'Autres repères', color: '#475569' },
 ] as const;
 const osmTags = { fuel: 'fuel', charging: 'charging_station', parking: 'parking' } as const;
+const pinBadges = { camera: '📷', view: '🏞️', stop: '☕', meeting: '⚑' } as const;
 type NearbyPlace = { lat: number; lng: number; label: string; color: string; category: string };
 
 export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId?: string | undefined }) {
-  const { records, add, remove, user, sharing, setSharing, positionClock, locationStatus, aerial, setAerial } = useCrew();
+  const { records, add, remove, upload, user, sharing, setSharing, positionClock, locationStatus, aerial, setAerial } = useCrew();
   const [view, setView] = useState<'locate' | 'route'>(loop || circuitId ? 'route' : 'locate');
   const locating = view === 'locate';
   const [focus, setFocus] = useState(0);
@@ -78,13 +80,15 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
     ...circuitRecords.flatMap(record => {
       const point = readSegments(record.payload['segments'])[0]?.[0];
       return point ? [{ lat: point[0], lng: point[1], label: String(record.payload['name'] ?? 'Boucle'), live: false,
-        color: '#7c3aed', category: 'circuit', url: '/parcours/' + encodeURIComponent(record.id) }] : [];
+        color: '#7c3aed', category: 'circuit', circuitId: record.id }] : [];
     }),
     ...(!user && (category === 'all' || category === 'parking') ? [{ lat: 48.065, lng: 6.863, label: 'Parking du lac · Démo', color: '#2563eb', category: 'parking', live: false }] : []),
     ...records.filter(record => record.kind === 'marker' && (category === 'all' || (record.payload['category'] ?? 'other') === category)).map(record => ({
       lat: Number(record.payload['lat']), lng: Number(record.payload['lng']),
       label: String(record.payload['label']), live: false,
       category: String(record.payload['category'] ?? 'other'),
+      badge: pinBadges[record.payload['badge'] as keyof typeof pinBadges],
+      photo: typeof record.payload['photo'] === 'string' ? record.payload['photo'] : undefined,
       onRemove: (user ? record.author_id === user.id : !record.author_id && /^[0-9a-f-]{36}$/i.test(record.id))
         ? () => setDeletePin({ id: record.id, label: String(record.payload['label']) }) : undefined,
       color: categories.find(item => item.id === record.payload['category'])?.color ?? '#475569',
@@ -296,14 +300,17 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
     const form = new FormData(event.currentTarget);
     const label = String(form.get('label') ?? '').trim();
     const selected = categories.find(item => item.id === form.get('category'))?.id ?? 'other';
+    const badge = String(form.get('badge') ?? '');
+    const file = form.get('photo');
     if (!label) return;
     setSaving(true);
     try {
-      await add('marker', { lat: pin[0], lng: pin[1], label, category: selected });
+      const photo = file instanceof File && file.size ? await upload(await resizePhoto(file, 1200), 'jpg', 'markers') : undefined;
+      await add('marker', { lat: pin[0], lng: pin[1], label, category: selected, badge: Object.hasOwn(pinBadges, badge) ? badge : undefined, photo });
       setCategory(selected);
       setPin(undefined);
-    } catch {
-      toast.error('Impossible d’ajouter le repère.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Impossible d’ajouter le repère.');
     } finally {
       setSaving(false);
     }
@@ -477,7 +484,9 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
             <label className="grid gap-1">Catégorie<select name="category" defaultValue={categories.find(item => item.id === category)?.id ?? 'other'}>
               {categories.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
             </select></label>
-            <Button disabled={saving}>Enregistrer le repère</Button>
+            <label className="grid gap-1">Icône<select name="badge"><option value="">Selon la catégorie</option><option value="camera">📷 Photo</option><option value="view">🏞️ Paysage</option><option value="stop">☕ Pause</option><option value="meeting">⚑ Rendez-vous</option></select></label>
+            <label className="grid gap-1">Photo du lieu<input type="file" name="photo" accept="image/*,.heic,.heif" /></label>
+            <Button disabled={saving}>{saving ? 'Enregistrement…' : 'Enregistrer le repère'}</Button>
           </form>
         </DialogContent>
       </Dialog>

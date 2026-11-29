@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 
 type WeatherReading = {
   current: { temperature_2m: number; wind_speed_10m: number; precipitation: number; weather_code: number };
-  daily: { precipitation_probability_max: number[] };
+  daily: { time: string[]; precipitation_probability_max: number[]; temperature_2m_min: number[]; temperature_2m_max: number[]; weather_code: number[] };
 };
 type Place = { lat: number; lng: number; label: string };
 
@@ -12,14 +12,18 @@ const demoPlace = { lat: 48.065, lng: 6.863, label: 'Gérardmer · météo de d�
 
 function rideOutlook({ current, daily }: WeatherReading) {
   const code = current.weather_code;
-  if (code >= 95) return 'Orage en cours. Mieux vaut reporter la sortie.';
-  if (code === 56 || code === 57 || code === 66 || code === 67 || (code >= 71 && code <= 77) || (code >= 85 && code <= 86)) return 'Neige ou risque de verglas. Vérifie les conditions avant de partir.';
-  if (current.precipitation > 0 || code >= 51) return 'Ça tombe dehors. Garde la sortie pour une accalmie.';
-  if (code === 45 || code === 48) return 'Brouillard dans le secteur. Attends que la visibilité s’améliore.';
-  if (current.wind_speed_10m >= 35) return 'Le vent souffle fort. Garde un œil sur les conditions avant de partir.';
-  if ((daily.precipitation_probability_max[0] ?? 0) >= 60) return 'Il fait sec pour le moment, mais la pluie pourrait arriver dans la journée.';
-  if (code === 3) return 'Ciel couvert, mais sec pour le moment. Une petite boucle te tente ?';
-  return 'Un temps sec pour profiter des chemins. C’est peut-être le moment de sortir la moto.';
+  const pick = (...phrases: string[]) => phrases[(Number(daily.time[0]?.slice(-2)) || 0) % phrases.length];
+  if (code >= 95) return pick('Orage en cours, sortie à reporter.', 'Attends que l’orage passe.');
+  if ([56, 57, 66, 67, 71, 73, 75, 77, 85, 86].includes(code)) return 'Neige ou verglas possible.';
+  if (current.precipitation > 0 || code >= 51) return pick('Ça tombe, attends une accalmie.', 'Pluie en cours, chemins mouillés.');
+  if (code === 45 || code === 48) return 'Brouillard, visibilité réduite.';
+  if (current.wind_speed_10m >= 35) return 'Vent fort dans le secteur.';
+  if ((daily.precipitation_probability_max[0] ?? 0) >= 60) return pick('Sec pour l’instant, averses possibles.', 'Une averse pourrait arriver.');
+  if (current.temperature_2m <= 2) return pick('Très frais, attention au gel.', 'Il fait froid, couvre-toi bien.');
+  if (current.temperature_2m <= 12) return pick('Il fait frais, prends une couche.', 'Un peu frais pour rouler.');
+  if (current.temperature_2m >= 28) return pick('Il fait chaud, pense à boire.', 'Chaud aujourd’hui, prévois de l’eau.');
+  if (code === 3) return pick('Ciel couvert, temps sec.', 'Nuageux, une boucle reste possible.');
+  return pick('Temps sec, bonne sortie !', 'Un créneau sec pour rouler.', 'Beau temps pour sortir la moto.');
 }
 
 export function Weather({ demo }: { demo: boolean }) {
@@ -36,8 +40,8 @@ export function Weather({ demo }: { demo: boolean }) {
     const query = new URLSearchParams({
       latitude: String(place.lat), longitude: String(place.lng),
       current: 'temperature_2m,wind_speed_10m,precipitation,weather_code',
-      daily: 'precipitation_probability_max',
-      forecast_days: '1', timezone: 'auto',
+      daily: 'precipitation_probability_max,temperature_2m_min,temperature_2m_max,weather_code',
+      forecast_days: '8', timezone: 'auto',
     });
     fetch('https://api.open-meteo.com/v1/forecast?' + query, { signal: controller.signal })
       .then(response => {
@@ -97,6 +101,20 @@ export function Weather({ demo }: { demo: boolean }) {
               <div><dt><Droplets size={15} aria-hidden="true" /> Précipitations actuelles</dt><dd>{reading.current.precipitation} mm</dd></div>
               <div><dt>Risque de précipitations</dt><dd>{reading.daily.precipitation_probability_max[0] ?? '–'} %</dd></div>
             </dl>
+            <details className="mt-4 rounded-xl border p-3">
+              <summary className="cursor-pointer font-medium">Ouvrir la météo des 7 prochains jours</summary>
+              <div className="mt-3 flex snap-x gap-2 overflow-x-auto pb-2">
+                {reading.daily.time.slice(1, 8).map((day, offset) => {
+                  const index = offset + 1;
+                  return <div key={day} className="min-w-28 snap-start rounded-lg bg-background p-3 text-sm">
+                    <strong className="capitalize">{new Date(day + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric' })}</strong>
+                    {(reading.daily.weather_code[index] ?? 0) >= 51 ? <CloudRain size={18} aria-label="Précipitations" /> : <CloudSun size={18} aria-label="Temps sec" />}
+                    <p>{Math.round(reading.daily.temperature_2m_min[index] ?? 0)}° / {Math.round(reading.daily.temperature_2m_max[index] ?? 0)}°</p>
+                    <p className="text-muted-foreground">Pluie {reading.daily.precipitation_probability_max[index] ?? '–'} %</p>
+                  </div>;
+                })}
+              </div>
+            </details>
             <a className="mt-4 inline-block text-xs underline text-muted-foreground" href="https://open-meteo.com/">Données Open-Meteo</a>
           </>
         ) : !error && <p role="status" className="mt-4 text-muted-foreground">{place ? 'Chargement de la météo…' : 'Utilise ta position pour afficher les conditions près de chez toi.'}</p>}

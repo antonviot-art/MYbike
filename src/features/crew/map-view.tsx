@@ -1,13 +1,29 @@
 import { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { useCrew } from './context';
+import { resolveMedia, useCrew } from './context';
 
 const pinIcons = {
   circuit: '↻', rasso: '⚑', event: '▦', fuel: '⛽', charging: 'ϟ', parking: 'P', photo: '📷', other: '📍',
 };
 
-type Marker = { lat: number; lng: number; label: string; live?: boolean; current?: boolean; accuracy?: number; showName?: boolean; url?: string; color?: string; category?: string; badge?: string; onRemove?: (() => void) | undefined };
+type Marker = { lat: number; lng: number; label: string; live?: boolean; current?: boolean; accuracy?: number; showName?: boolean; url?: string; color?: string; category?: string; badge?: string | undefined; photo?: string | undefined; circuitId?: string; onRemove?: (() => void) | undefined };
+
+function circuitPopup(title: string, circuitId: string) {
+  const popup = document.createElement('div');
+  popup.className = 'map-circuit-popup';
+  const name = document.createElement('strong');
+  name.textContent = title;
+  popup.append(name);
+  const id = encodeURIComponent(circuitId);
+  for (const [label, href] of [['Faire la boucle', '/parcours/' + id + '?start=true'], ['Aller à la boucle', '/map?circuit=' + id]] as const) {
+    const link = document.createElement('a');
+    link.textContent = label;
+    link.href = href;
+    popup.append(link);
+  }
+  return popup;
+}
 
 export default function MapView({ points, segments, markers, focus, focusGroup = false, follow = false, paths, initialPosition, onPoint, onCenter }: {
   points: [number, number][];
@@ -99,8 +115,8 @@ export default function MapView({ points, segments, markers, focus, focusGroup =
         continue;
       }
       if (!marker.live) {
-        const popup = document.createElement('div');
-        popup.append(label);
+        const popup = marker.circuitId ? circuitPopup(marker.label, marker.circuitId) : document.createElement('div');
+        if (!marker.circuitId) popup.append(label);
         if (marker.onRemove) {
           const button = document.createElement('button');
           button.type = 'button';
@@ -114,11 +130,25 @@ export default function MapView({ points, segments, markers, focus, focusGroup =
         icon.style.backgroundColor = marker.color ?? color;
         const category = marker.category as keyof typeof pinIcons;
         icon.textContent = marker.badge ?? (Object.hasOwn(pinIcons, category) ? pinIcons[category] : pinIcons.other);
-        L.marker([marker.lat, marker.lng], {
+        const pin = L.marker([marker.lat, marker.lng], {
           title: marker.label,
           alt: marker.label,
           icon: L.divIcon({ className: 'map-pin', html: icon, iconSize: [28, 34], iconAnchor: [14, 34], popupAnchor: [0, -32] }),
         }).bindPopup(popup).addTo(group);
+        if (marker.photo) {
+          const path = marker.photo;
+          pin.once('popupopen', () => {
+            void resolveMedia(path).then(url => {
+              if (!/^(https:|blob:)/.test(url)) return;
+              const photo = document.createElement('img');
+              photo.src = url;
+              photo.alt = marker.label;
+              photo.className = 'map-pin-photo';
+              popup.append(photo);
+              pin.getPopup()?.update();
+            }).catch(() => {});
+          });
+        }
         continue;
       }
       const options = { radius: 7, color: 'white', fillColor: '#2563eb', fillOpacity: 1, weight: 2 };
@@ -129,7 +159,8 @@ export default function MapView({ points, segments, markers, focus, focusGroup =
       const label = path.url && /^\/parcours\/[a-zA-Z0-9-]+$/.test(path.url) ? document.createElement('a') : document.createElement('span');
       if (label instanceof HTMLAnchorElement && path.url) label.href = path.url;
       label.textContent = path.label;
-      L.polyline(path.segments, { color: '#2563eb', ...(path.dashed ? { weight: 2, dashArray: '3 6' } : { weight: 4 }) }).bindPopup(label).addTo(group);
+      const circuitId = path.url?.match(/^\/parcours\/([a-zA-Z0-9-]+)$/)?.[1];
+      L.polyline(path.segments, { color: '#2563eb', ...(path.dashed ? { weight: 2, dashArray: '3 6' } : { weight: 4 }) }).bindPopup(circuitId ? circuitPopup(path.label, circuitId) : label).addTo(group);
     }
     if (segments?.length) L.polyline(segments, { color, weight: 4 }).addTo(group);
     else if (points.length > 1) L.polyline(points, { color, weight: 4 }).addTo(group);

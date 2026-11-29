@@ -32,6 +32,21 @@ export function jpeg(canvas: HTMLCanvasElement, quality = 0.87) {
     blob ? resolve(blob) : reject(new Error('La photo ne peut pas être préparée.')), 'image/jpeg', quality));
 }
 
+export async function resizePhoto(file: File, maxSide = 2000) {
+  if (file.size > 30 * 1024 * 1024) throw new Error('Chaque photo doit faire moins de 30 Mo.');
+  const image = await loadPhoto(file);
+  const factor = Math.min(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * factor));
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * factor));
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Impossible de préparer la photo.');
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return jpeg(canvas);
+}
+
 export async function croppedAvatar(file: File, values: FormData) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 768;

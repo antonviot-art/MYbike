@@ -13,6 +13,7 @@ import type { livePilots } from './live-location';
 import { metersBetween, routeProgress, readSegments, readStops, type TrackPoint } from './tracks';
 import { CircuitRecorder, formatLap, LapComparison, LapResults, readLapTimes, readPocketSessions } from './circuit-recorder';
 import type { CrewRecord } from './data';
+import { PrivateRidePhotos } from './private-ride-photos';
 
 export function RideDetailPage({ rideId, start = false }: { rideId: string; start?: boolean }) {
   const { records, loading } = useCrew();
@@ -34,17 +35,21 @@ export function RideDetail({ ride, photos, start, convoy }: {
   const { records, add, user } = useCrew();
   const isCircuit = payload['circuit'] === true || readLapTimes(payload['laps']).length > 0;
   const publicCircuit = isCircuit && payload['visibility'] === 'public';
-  const [racing, setRacing] = useState(false);
+  const [racing, setRacing] = useState(start && isCircuit);
   const [publishingCircuit, setPublishingCircuit] = useState(false);
   const [publishedCopy, setPublishedCopy] = useState(false);
+  const photoSection = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (window.location.hash === '#photos-sortie') photoSection.current?.scrollIntoView?.({ block: 'start' });
+  }, [ride.id]);
   const originalSegments = useMemo(() => readSegments(payload['segments']), [payload]);
   const [returnRoute, setReturnRoute] = useState<SuggestedRide>();
   const [returning, setReturning] = useState(false);
   const joinRequested = useRef(false);
   const segments = useMemo(() => returnRoute ? [returnRoute.points] : originalSegments, [returnRoute, originalSegments]);
   const stops = useMemo(() => readStops(payload['stops']), [payload]);
-  const [following, setFollowing] = useState(start && (segments.length > 0 || Boolean(convoy)));
-  const [dashboard, setDashboard] = useState(start && (segments.length > 0 || Boolean(convoy)));
+  const [following, setFollowing] = useState(start && (!isCircuit || Boolean(convoy)) && (segments.length > 0 || Boolean(convoy)));
+  const [dashboard, setDashboard] = useState(start && (!isCircuit || Boolean(convoy)) && (segments.length > 0 || Boolean(convoy)));
   const [voice, setVoice] = useState(false);
   const [voiceAvailable, setVoiceAvailable] = useState(false);
   const [speed, setSpeed] = useState<number>();
@@ -272,13 +277,14 @@ export function RideDetail({ ride, photos, start, convoy }: {
       {stops.length > 0 && <section><h4 className="mb-2 font-semibold">Repères</h4><ul className="grid gap-2">{stops.map((stop, index) =>
         <li key={index} className="flex items-center gap-2"><MapPin size={16} />{stop.label}</li>)}</ul></section>}
     </section>
-    <section className="ride-record grid gap-4">
+    <section ref={photoSection} id="photos-sortie" className="ride-record grid scroll-mt-20 gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-lg font-semibold">Photos de la sortie</h3>
         {payload['visibility'] !== 'private' && <Button asChild variant="outline"><Link to="/medias" search={{ ride: ride.id }}><ImagePlus /> Ajouter des photos</Link></Button>}
       </div>
+      {payload['visibility'] === 'private' && user?.id === ride.author_id && <PrivateRidePhotos key={ride.id} owner={user?.id ?? 'demo'} rideId={ride.id} />}
       {photos.length ? <div className="media-grid">{photos.map(photo => <RidePhoto key={photo.id} photo={photo} />)}</div>
-        : <p className="text-muted-foreground">Aucune photo associée à ce parcours.</p>}
+        : payload['visibility'] !== 'private' && <p className="text-muted-foreground">Aucune photo associée à ce parcours.</p>}
     </section>
     </>}
   </>;

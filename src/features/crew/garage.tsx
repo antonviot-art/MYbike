@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ArrowLeft, Bike, ChevronLeft, ChevronRight, Gauge, Pencil, Timer, Wrench } from 'lucide-react';
+import { ArrowLeft, Bike, ChevronLeft, ChevronRight, Gauge, ImagePlus, Pencil, Timer, Wrench } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Carousel, CarouselContent, CarouselItem, type CarouselApi } from '@/components/ui/carousel';
@@ -7,7 +7,7 @@ import { Link, useNavigate } from '@tanstack/react-router';
 import { socialCall } from './social';
 import { kilometers } from './tracks';
 import { RidePhoto } from './ride-detail';
-import { jpeg, loadPhoto } from './photo-crop';
+import { resizePhoto } from './photo-crop';
 import { VehicleDescription } from './vehicle-description';
 import { AddVehicle } from './add-vehicle';
 import { CrewShell } from './shell';
@@ -176,6 +176,24 @@ function VehicleDetails({ record }: { record: CrewRecord }) {
   const editable = !user || record.author_id === user.id;
   const photos = vehicle.photos ?? [];
 
+  async function uploadPhotos(files: File[]) {
+    const uploaded: string[] = [];
+    for (const file of files) uploaded.push(await upload(await resizePhoto(file), 'jpg', 'vehicles'));
+    return uploaded;
+  }
+
+  async function addPhotos(files: File[]) {
+    if (!editable || saving || !files.length) return;
+    if (photos.length + files.length > 32) { toast.error('La fiche peut contenir jusqu’à 32 photos.'); return; }
+    setSaving(true);
+    try {
+      await update(record.id, { ...record.payload, photos: [...photos, ...await uploadPhotos(files)] });
+      toast.success('Photos ajoutées au garage.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Impossible d’ajouter les photos.');
+    } finally { setSaving(false); }
+  }
+
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!editable || saving) return;
@@ -202,20 +220,7 @@ function VehicleDetails({ record }: { record: CrewRecord }) {
     }
     setSaving(true);
     try {
-      const uploaded: string[] = [];
-      for (const file of files) {
-        const image = await loadPhoto(file);
-        const factor = Math.min(1, 2000 / Math.max(image.naturalWidth, image.naturalHeight));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(image.naturalWidth * factor));
-        canvas.height = Math.max(1, Math.round(image.naturalHeight * factor));
-        const ctx = canvas.getContext('2d');
-        if (!ctx) throw new Error('Impossible de préparer une photo.');
-        ctx.fillStyle = '#fff';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-        uploaded.push(await upload(await jpeg(canvas), 'jpg', 'vehicles'));
-      }
+      const uploaded = await uploadPhotos(files);
       await update(record.id, {
         ...record.payload, name, type, cc, hours, km, description, parts, alert, discoverable: form.has('discoverable'), photos: [...kept, ...uploaded],
         maintenance: entry ? [...vehicle.maintenance, entry] : vehicle.maintenance,
@@ -252,7 +257,16 @@ function VehicleDetails({ record }: { record: CrewRecord }) {
             {record.author_id && <Link className="ml-2 underline" to="/pilotes/$pilotId" params={{ pilotId: record.author_id }}>{vehicle.owner || 'Voir le profil'}</Link>}
           </p>
         </div>
-        {editable && !editing && <Button className="w-full sm:w-auto" onClick={() => { setEditing(true); setConfirmDelete(false); }}><Pencil /> Modifier la fiche</Button>}
+        {editable && !editing && <div className="flex flex-wrap gap-2">
+          <Button asChild variant="outline"><label className="cursor-pointer"><ImagePlus /> {saving ? 'Ajout en cours…' : 'Ajouter des photos'}
+            <input className="sr-only" aria-label="Ajouter des photos au véhicule" type="file" multiple accept="image/*,.heic,.heif" disabled={saving} onChange={event => {
+              const files = Array.from(event.currentTarget.files ?? []);
+              event.currentTarget.value = '';
+              void addPhotos(files);
+            }} />
+          </label></Button>
+          <Button disabled={saving} onClick={() => { setEditing(true); setConfirmDelete(false); }}><Pencil /> Modifier la fiche</Button>
+        </div>}
       </header>
       {!editing ? <>
         <VehicleGallery photos={photos.length ? photos : [images[vehicle.image] ?? '']} label={vehicle.name} />

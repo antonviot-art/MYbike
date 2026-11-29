@@ -17,6 +17,7 @@ export function useTrackRecorder(key: string, onGoodFix?: (point: TrackPoint, ti
   const peak = useRef<number | undefined>(undefined);
   const [maxSpeed, setMaxSpeed] = useState<number>();
   const [position, setPosition] = useState<{ point: TrackPoint; accuracy: number }>();
+  const [acceleration, setAcceleration] = useState<number>();
   const [stops, setStops] = useState<TrackStop[]>([]);
   const savedStops = useRef<TrackStop[]>([]);
   const moving = useRef({ milliseconds: 0, meters: 0 });
@@ -101,6 +102,8 @@ export function useTrackRecorder(key: string, onGoodFix?: (point: TrackPoint, ti
       }
       if (reading && previousMotion) {
         const milliseconds = timestamp - previousMotion.time;
+        const estimate = (reading.kmh - previousMotion.kmh) / 3.6 / (milliseconds / 1000) / 9.81;
+        setAcceleration(milliseconds >= 500 && milliseconds <= 4000 && Math.abs(estimate) <= 2 ? estimate : undefined);
         const average = (previousMotion.kmh + reading.kmh) / 2;
         if (milliseconds <= 7000 && average >= 3.6) {
           moving.current = {
@@ -109,11 +112,11 @@ export function useTrackRecorder(key: string, onGoodFix?: (point: TrackPoint, ti
           };
           setMotion(moving.current);
         }
-      }
+      } else setAcceleration(undefined);
       previousMotion = reading ? { kmh: reading.kmh, time: timestamp } : undefined;
       window.clearTimeout(speedTimeout);
       setSpeedReading(reading);
-      if (reading) speedTimeout = window.setTimeout(() => setSpeedReading(undefined), 7000);
+      if (reading) speedTimeout = window.setTimeout(() => { setSpeedReading(undefined); setAcceleration(undefined); }, 7000);
       if (coords.accuracy > 35 || !Number.isFinite(coords.accuracy)) return;
       goodFix.current?.(point, timestamp, coords.accuracy);
       const gap = timestamp - lastTime > 30000;
@@ -186,6 +189,7 @@ export function useTrackRecorder(key: string, onGoodFix?: (point: TrackPoint, ti
     control.current?.();
     setRecording(false);
     setSpeedReading(undefined);
+    setAcceleration(undefined);
     setDuration(durationRef.current);
   }
 
@@ -227,5 +231,5 @@ export function useTrackRecorder(key: string, onGoodFix?: (point: TrackPoint, ti
     persist();
   }
 
-  return { segments, distance: trackDistance(segments), duration, recording, accuracy, speed: speedReading?.kmh, maxSpeed, speedSource: speedReading?.source, position, motion, stops, addStop, start, stop, clear, importGpx };
+  return { segments, distance: trackDistance(segments), duration, recording, accuracy, speed: speedReading?.kmh, maxSpeed, acceleration, speedSource: speedReading?.source, position, motion, stops, addStop, start, stop, clear, importGpx };
 }
