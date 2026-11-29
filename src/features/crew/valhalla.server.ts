@@ -46,19 +46,26 @@ function reply(data: unknown, status = 200) {
   return Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 }
 
-async function measureSurfaces(points: TrackPoint[], preference: RoutePreference, km: number) {
-  const response = await fetch(valhalla + '/trace_attributes', {
-    method: 'POST', headers, signal: AbortSignal.timeout(10000),
-    body: JSON.stringify({
-      shape: points.map(([lat, lon]) => ({ lat, lon })),
-      shape_match: 'edge_walk', costing: 'motorcycle', units: 'kilometers',
-      costing_options: { motorcycle: profiles[preference] },
-      filters: { action: 'include', attributes: ['edge.surface', 'edge.length'] },
-    }),
-  });
-  if (!response.ok) return undefined;
-  const { edges } = await response.json() as { edges?: { surface?: string; length?: number }[] };
-  return edges ? surfaceDistance(edges, km) : undefined;
+async function measureSurfaces(shapes: string[], preference: RoutePreference, km: number) {
+  type Edge = { surface?: string; length?: number };
+  const allEdges: Edge[] = [];
+  const signal = AbortSignal.timeout(10000);
+  for (const shape of shapes) {
+    const response = await fetch(valhalla + '/trace_attributes', {
+      method: 'POST', headers, signal,
+      body: JSON.stringify({
+        encoded_polyline: shape,
+        shape_match: 'edge_walk', costing: 'motorcycle', units: 'kilometers',
+        costing_options: { motorcycle: profiles[preference] },
+        filters: { action: 'include', attributes: ['edge.surface', 'edge.length'] },
+      }),
+    });
+    if (!response.ok) return undefined;
+    const { edges } = await response.json() as { edges?: Edge[] };
+    if (!edges?.length) return undefined;
+    allEdges.push(...edges);
+  }
+  return surfaceDistance(allEdges, km);
 }
 
 export async function routingResponse(request: Request) {
@@ -142,7 +149,7 @@ export async function routingResponse(request: Request) {
     };
     if (route.points.length < 2) return reply({ error: 'no-route' }, 404);
     if (includeSurface) {
-      const surface = await measureSurfaces(route.points, preference, route.km).catch(() => undefined);
+      const surface = await measureSurfaces(legs.map(leg => leg.shape), preference, route.km).catch(() => undefined);
       if (strictSurface && (!surface || surface.unknown > 0)) return reply({ error: 'surface-unverified' }, 502);
       if (strictSurface && surface && surface.trails > 0) return reply({ error: 'surface-mismatch' }, 422);
       if (surface) route.surface = surface;
