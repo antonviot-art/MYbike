@@ -1,5 +1,5 @@
-import { maxValhallaStops, metersBetween, readSegments, type TrackPoint } from './tracks';
-import { surfaceDistance, type SurfaceDistance } from './loop-routing';
+import { maxValhallaStops, metersBetween, readSegments, trackDistance, type TrackPoint } from './tracks';
+import { surfaceDistance, type SurfaceDistance, type TrailAnchor } from './loop-routing';
 
 const profiles = {
   road: { use_trails: 0, use_tracks: 0, use_highways: 0.5 },
@@ -14,6 +14,8 @@ export type RouteManeuver = { instruction: string; type: number; index: number }
 export type SuggestedRide = { points: TrackPoint[]; km: number; seconds: number; directions: string[]; maneuvers: RouteManeuver[]; snappedStops: TrackPoint[]; surface?: SurfaceDistance };
 
 const cache = new Map<string, { expires: number; route: SuggestedRide }>();
+const anchorCache = new Map<string, { expires: number; anchors: TrailAnchor[] }>();
+let anchorRequest = false;
 let lastRequest = 0;
 let running = false;
 
@@ -46,6 +48,56 @@ function reply(data: unknown, status = 200) {
   return Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 }
 
+async function findTrailAnchors(start: TrackPoint, radius: number) {
+  const lat = Number(start[0].toFixed(2));
+  const lon = Number(start[1].toFixed(2));
+  const meters = Math.max(2000, Math.min(18000, Math.round(radius / 1000) * 1000));
+  const key = [lat, lon, meters].join(':');
+  const cached = anchorCache.get(key);
+  if (cached && cached.expires > Date.now()) return reply(cached.anchors);
+  if (anchorRequest) return reply({ error: 'busy' }, 429);
+  anchorRequest = true;
+  try {
+    const around = '(around:' + meters + ',' + lat + ',' + lon + ')';
+    const allowed = '["access"!~"^(no|private)$"]["vehicle"!~"^(no|private)$"]["motor_vehicle"!~"^(no|private)$"]["motorcycle"!~"^(no|private)$"]';
+    const unpaved = '["surface"~"^(unpaved|compacted|fine_gravel|gravel|dirt|earth|ground|grass|sand|rock|mud|pebblestone)$"]';
+    const query = '[out:json][timeout:8];(way["highway"="track"]["surface"!~"^(asphalt|paved|concrete.*|paving_stones|sett|cobblestone)$"]' + allowed + around +
+      ';way["highway"~"^(unclassified|service|residential|tertiary)$"]' + unpaved + allowed + around +
+      ';way["highway"="path"]["motorcycle"~"^(yes|designated)$"]' + allowed + around + ';);out geom 1250;';
+    const response = await fetch('https://ovp.dresel.systems/api/interpreter?' + new URLSearchParams({ data: query }), {
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!response.ok) return reply({ error: 'trail-anchors-unavailable' }, 502);
+    const data = await response.json() as { remark?: string; elements?: { geometry?: { lat: number; lon: number }[] }[] };
+    if (data.remark || !data.elements) return reply({ error: 'trail-anchors-unavailable' }, 502);
+    const anchors = data.elements.flatMap(({ geometry }) => {
+      const line = readSegments([geometry?.map(point => [point.lat, point.lon])])[0];
+      if (!line || line.length < 2) return [];
+      const meters = trackDistance([line]);
+      if (meters < 140) return [];
+      const at = (target: number): TrackPoint => {
+        let progress = 0;
+        for (let index = 1; index < line.length; index++) {
+          const first = line[index - 1]!;
+          const last = line[index]!;
+          const length = metersBetween(first, last);
+          if (length && progress + length >= target) {
+            const ratio = (target - progress) / length;
+            return [first[0] + (last[0] - first[0]) * ratio, first[1] + (last[1] - first[1]) * ratio];
+          }
+          progress += length;
+        }
+        return line.at(-1)!;
+      };
+      return [{ first: at(meters * 0.12), last: at(meters * 0.88), meters }] satisfies TrailAnchor[];
+    });
+    if (anchorCache.size >= 32) anchorCache.delete(anchorCache.keys().next().value!);
+    anchorCache.set(key, { anchors, expires: Date.now() + 15 * 60000 });
+    return reply(anchors);
+  } catch { return reply({ error: 'trail-anchors-unavailable' }, 502); }
+  finally { anchorRequest = false; }
+}
+
 async function measureSurfaces(shapes: string[], preference: RoutePreference, km: number) {
   type Edge = { surface?: string; length?: number };
   const allEdges: Edge[] = [];
@@ -75,26 +127,33 @@ export async function routingResponse(request: Request) {
   if (origin !== 'https://mybikee.onrender.com' && origin !== new URL(request.url).origin) return reply({ error: 'origin' }, 403);
   if (!request.headers.get('content-type')?.startsWith('application/json')) return reply({ error: 'input' }, 400);
 
-  let input: { start?: unknown; end?: unknown; preference?: unknown; via?: unknown; strictEnd?: unknown; automaticLoop?: unknown; strictSurface?: unknown; includeSurface?: unknown };
+  let input: { start?: unknown; end?: unknown; preference?: unknown; via?: unknown; strictEnd?: unknown; automaticLoop?: unknown; strictSurface?: unknown; includeSurface?: unknown; trailAnchorsRadius?: unknown; useTrailAnchors?: unknown };
   try {
     const body = await request.text();
     if (body.length > 4096) return reply({ error: 'input' }, 400);
     input = JSON.parse(body);
     if (!input || typeof input !== 'object') return reply({ error: 'input' }, 400);
   } catch { return reply({ error: 'input' }, 400); }
+  if (typeof input.trailAnchorsRadius === 'number') {
+    const start = readSegments([[input.start]])[0]?.[0];
+    if (!start || !Number.isFinite(input.trailAnchorsRadius)) return reply({ error: 'input' }, 400);
+    return findTrailAnchors(start, input.trailAnchorsRadius);
+  }
   const via = input.via ?? [];
   if (!Array.isArray(via) || via.length > maxValhallaStops - 2) return reply({ error: 'input' }, 400);
   const [locations] = readSegments([[input.start, ...via, input.end]]);
   const preference = input.preference as RoutePreference;
   if (!locations || !Object.hasOwn(profiles, preference)) return reply({ error: 'input' }, 400);
-  const wideLoop = input.automaticLoop === true && via.length === 2 && locations[0]![0] === locations.at(-1)![0] && locations[0]![1] === locations.at(-1)![1];
+  const automaticLoop = input.automaticLoop === true && locations[0]![0] === locations.at(-1)![0] && locations[0]![1] === locations.at(-1)![1];
+  const anchored = automaticLoop && input.useTrailAnchors === true;
+  const wideLoop = automaticLoop && !anchored && via.length === 2;
   const strictSurface = input.strictSurface === true && preference === 'road';
   const includeSurface = input.includeSurface === true || strictSurface;
-  const key = JSON.stringify([preference, wideLoop, strictSurface, includeSurface, input.strictEnd === true, locations.map(point => point.map(value => Number(value.toFixed(5))))]);
+  const key = JSON.stringify([preference, automaticLoop, wideLoop, anchored, strictSurface, includeSurface, input.strictEnd === true, locations.map(point => point.map(value => Number(value.toFixed(5))))]);
   const entry = cache.get(key);
   if (entry && entry.expires > Date.now()) return reply(entry.route);
   if (running || Date.now() - lastRequest < 1200) return reply({ error: 'busy' }, 429);
-  const passageTolerance = wideLoop ? 4000 : 250;
+  const passageTolerance = wideLoop ? 4000 : anchored ? 120 : 250;
   lastRequest = Date.now();
   running = true;
 
@@ -104,8 +163,8 @@ export async function routingResponse(request: Request) {
       headers,
       signal: AbortSignal.timeout(12000),
       body: JSON.stringify({
-        locations: locations.map(([lat, lon]) => ({ lat, lon, type: 'break',
-          radius: 0, search_cutoff: passageTolerance, rank_candidates: true,
+        locations: locations.map(([lat, lon], index) => ({ lat, lon, type: automaticLoop && index > 0 && index < locations.length - 1 ? 'break_through' : 'break',
+          radius: 0, search_cutoff: index === 0 || index === locations.length - 1 ? Math.max(250, passageTolerance) : passageTolerance, rank_candidates: true,
         })),
         costing: 'motorcycle', costing_options: { motorcycle: profiles[preference] },
         units: 'km', language: 'fr-FR',

@@ -1,8 +1,39 @@
-import type { TrackPoint } from './tracks';
+import { metersBetween, type TrackPoint } from './tracks';
 
 export type SurfaceDistance = { paved: number; trails: number; unknown: number };
+export type TrailAnchor = { first: TrackPoint; last: TrackPoint; meters: number };
 const paved = new Set(['paved_smooth', 'paved', 'paved_rough']);
 const trails = new Set(['compacted', 'dirt', 'gravel', 'path']);
+
+export function matchesLoopSurface(surface: SurfaceDistance | undefined, preference: 'road' | 'trails' | 'mixed') {
+  if (!surface) return false;
+  const total = surface.paved + surface.trails + surface.unknown;
+  if (!(total > 0)) return false;
+  if (preference === 'road') return surface.paved / total >= 0.9999;
+  if (preference === 'trails') return surface.trails / total > 0.5;
+  return surface.trails / total >= 0.4 && surface.trails / total <= 0.6 &&
+    surface.paved / total >= 0.4 && surface.paved / total <= 0.6;
+}
+
+export function trailLoopPassages(start: TrackPoint, targets: [TrackPoint, TrackPoint], anchors: TrailAnchor[], attempt: number) {
+  if (anchors.length < 2) return undefined;
+  const used = new Set<TrailAnchor>();
+  const pairs = targets.flatMap((target, index) => {
+    const ranked = anchors.filter(anchor => !used.has(anchor)).map(anchor => {
+      const center: TrackPoint = [(anchor.first[0] + anchor.last[0]) / 2, (anchor.first[1] + anchor.last[1]) / 2];
+      return { anchor, score: metersBetween(center, target) - Math.min(anchor.meters, 3200) * 1.1 };
+    }).sort((a, b) => a.score - b.score);
+    const choice = ranked[attempt % Math.min(ranked.length, 3)]?.anchor;
+    if (!choice) return [];
+    used.add(choice);
+    const before = index === 0 ? start : targets[0];
+    const after = index === 0 ? targets[1] : start;
+    return metersBetween(before, choice.first) + metersBetween(choice.last, after) <=
+      metersBetween(before, choice.last) + metersBetween(choice.first, after)
+      ? [choice.first, choice.last] : [choice.last, choice.first];
+  });
+  return pairs.length === 4 ? pairs : undefined;
+}
 
 export function surfaceDistance(edges: { surface?: string; length?: number }[], routeKm: number): SurfaceDistance | undefined {
   if (!edges.length || edges.some(edge => !Number.isFinite(edge.length) || edge.length! < 0)) return undefined;

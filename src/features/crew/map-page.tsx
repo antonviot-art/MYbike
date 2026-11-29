@@ -12,7 +12,7 @@ import { useInitialPosition } from './use-initial-position';
 import type { RoutePreference, SuggestedRide } from './valhalla.server';
 import { toast } from 'sonner';
 import { resizePhoto } from './photo-crop';
-import { loopTargetError, rankLoop, repeatedDistance, type SurfaceDistance } from './loop-routing';
+import { loopTargetError, matchesLoopSurface, rankLoop, repeatedDistance, trailLoopPassages, type SurfaceDistance, type TrailAnchor } from './loop-routing';
 import { connectCommunityTrails, loadMappedWays, unmappedTrails, type TrailBounds } from './community-trails';
 
 const noPoints: Point[] = [];
@@ -300,6 +300,10 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
         if (index + chunkSize < stops.length) await new Promise(resolve => window.setTimeout(resolve, 1250));
       }
       if (loop) {
+        if (!matchesLoopSurface(combined.surface, preference)) {
+          setRouteError('Ce tracé ne respecte pas le terrain choisi. Modifie tes passages ou relance une boucle automatique.');
+          return;
+        }
         const ranked = rankLoop(combined, repeatedDistance(combined.points), { km: Number(loopKm) || undefined,
           minutes: Number(loopMinutes) || undefined, favorTrails: preference === 'trails', sameAsLast: false });
         if (!ranked) { setRouteError('Ces points forment surtout un aller-retour. Déplace ou retire un passage pour fermer la boucle.'); return; }
@@ -337,15 +341,28 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
     setSuggested(undefined);
     let best: { route: SuggestedRide; score: number; signature: string; repeatedKm: number; targetExceeded: boolean } | undefined;
     let surfaceUnavailable = false;
+    let terrainRejected = false;
     try {
-      for (let attempt = 0; attempt < 4; attempt++) {
+      let anchors: TrailAnchor[] = [];
+      if (preference !== 'road') {
+        const response = await fetch('/api/moto-route', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ start, trailAnchorsRadius: radiusKm * 1650 }),
+        }).catch(() => undefined);
+        if (response?.ok) anchors = await response.json() as TrailAnchor[];
+      }
+      for (let attempt = 0; attempt < (anchors.length >= 2 ? 6 : 4); attempt++) {
         const center = loopDirection === 'auto' ? attempt * 92 + Math.random() * 32 : (Math.random() - 0.5) * 80;
         const spread = 32 + Math.random() * 36;
         const scale = 0.82 + Math.random() * 0.36;
-        const via = [pointAt(center - spread, scale), pointAt(center + spread, scale)];
+        const targets: [Point, Point] = [pointAt(center - spread, scale), pointAt(center + spread, scale)];
+        const passages = trailLoopPassages(start, targets, anchors, Math.floor(attempt / 2));
+        const anchoredVia = passages && (attempt % 3 === 0 ? passages
+          : attempt % 3 === 1 ? passages.slice(0, 2) : passages.slice(2));
+        const via = anchoredVia ?? targets;
         const request = {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ start, end: start, via, preference, automaticLoop: true, strictSurface: true, includeSurface: true }),
+          body: JSON.stringify({ start, end: start, via, preference, automaticLoop: true, strictSurface: true, includeSurface: true, useTrailAnchors: Boolean(anchoredVia) }),
         };
         let response = await fetch('/api/moto-route', request);
         if (response.status === 429) {
@@ -359,6 +376,11 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
         }
         const route = await response.json() as SuggestedRide;
         if (route.km <= 0 || route.points.length < 4 || metersBetween(route.points[0]!, route.points.at(-1)!) > 60) continue;
+        if (!matchesLoopSurface(route.surface, preference)) {
+          if (route.surface) terrainRejected = true;
+          else surfaceUnavailable = true;
+          continue;
+        }
         const target = loopTargetError(route, km, minutes);
         if (target.exceeds) {
           const distanceRatio = km ? km / route.km : 1;
@@ -368,13 +390,20 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
         const repeat = repeatedDistance(route.points);
         const signature = JSON.stringify(route.points.filter((_, index) => index % 8 === 0));
         const ranked = rankLoop(route, repeat, { km, minutes, favorTrails: preference === 'trails', sameAsLast: signature === lastLoop.current });
-        if (ranked && (!best || ranked.score < best.score)) best = { route, signature, ...ranked };
+        if (ranked) {
+          const balance = preference === 'mixed' ? Math.abs(route.surface!.trails / route.km - 0.5) * 2 : 0;
+          const score = ranked.score + balance;
+          if (!best || score < best.score) best = { route, signature, ...ranked, score };
+        }
       }
       if (best) {
         lastLoop.current = best.signature;
         setSuggested({ ...best.route, viaOffset: 0, repeatedKm: best.repeatedKm, targetExceeded: best.targetExceeded });
       }
-      else setRouteError(surfaceUnavailable ? 'Le goudron n’a pas pu être vérifié sur les boucles proposées.'
+      else if (terrainRejected) setRouteError(preference === 'mixed'
+        ? 'Aucune boucle entre 40 et 60 % de chemins trouvée dans les propositions. Essaie une autre direction ou un départ près de chemins.'
+        : 'Aucune boucle à plus de 50 % de chemins trouvée dans les propositions. Essaie une autre direction ou un départ près de chemins.');
+      else setRouteError(surfaceUnavailable ? 'Les revêtements des boucles proposées n’ont pas pu être vérifiés.'
         : 'Aucune boucle trouvée dans les propositions. Essaie une autre direction ou déplace le départ.');
     } catch {
       if (best) {
@@ -528,8 +557,8 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
             <label className="grid gap-1">Type de trajet
               <select value={preference} disabled={routeBusy} onChange={event => { setPreference(event.target.value as RoutePreference); setSuggested(undefined); }}>
                 <option value="road">{loop ? 'Route goudronnée uniquement' : 'Route privilégiée'}</option>
-                <option value="mixed">Mixte</option>
-                <option value="trails">Chemins privilégiés</option>
+                <option value="mixed">{loop ? 'Mixte · environ moitié chemins' : 'Mixte'}</option>
+                <option value="trails">{loop ? 'Chemins · plus de 50 %' : 'Chemins privilégiés'}</option>
               </select>
             </label>
             {loop && <div className="grid gap-2 rounded-lg border border-border p-3">
@@ -550,7 +579,6 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
                 {Math.round(suggested.repeatedKm! * 1000).toLocaleString('fr-FR')} m de voie empruntée plusieurs fois.
               </p>}
               {loop && suggested.targetExceeded && <p className="text-xs text-muted-foreground">Cette proposition dépasse la distance ou la durée demandée.</p>}
-              {loop && preference === 'trails' && suggested.surface?.trails === 0 && <p className="text-xs text-muted-foreground">Aucun tronçon non goudronné confirmé sur cette proposition.</p>}
               <Button variant="outline" onClick={() => setRouteOpen(false)}>Voir sur la carte</Button>
               <form className="grid gap-2 rounded-lg border border-border p-3" onSubmit={saveItinerary}>
                 <label className="grid gap-1">Nom du trajet<input name="name" maxLength={80} required placeholder="Sortie du samedi" /></label>
