@@ -231,6 +231,7 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
     }
     setRouteBusy(true);
     setRouteError('');
+    setSuggested(undefined);
     try {
       const chunkSize = maxValhallaStops - 1;
       const combined: SuggestedRide = { points: [], km: 0, seconds: 0, directions: [], maneuvers: [], snappedStops: [] };
@@ -239,7 +240,7 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
         const chunk = stops.slice(index, index + chunkSize);
         const request = {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ start: departure, end: chunk.at(-1), preference, via: chunk.slice(0, -1), strictEnd: index + chunkSize < stops.length, automaticLoop }),
+          body: JSON.stringify({ start: departure, end: chunk.at(-1), preference, via: chunk.slice(0, -1), strictEnd: index + chunkSize < stops.length, automaticLoop, strictSurface: loop }),
         };
         let response = await fetch('/api/moto-route', request);
         if (response.status === 429) {
@@ -248,7 +249,11 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
         }
         if (!response.ok) {
           const { error } = await response.json() as { error?: string };
-          setRouteError(error === 'disabled' ? 'Le calcul Valhalla est en attente d’activation.' : error === 'no-route'
+          setRouteError(error === 'surface-mismatch' ? (preference === 'trails'
+            ? 'Le tracé proposé passe par du revêtement goudronné. Essaie un départ sur un chemin, une autre direction ou le mode Mixte.'
+            : 'Le tracé proposé contient du non-goudronné. Essaie un autre départ ou le mode Mixte.')
+            : error === 'surface-unverified' ? 'Le service ne confirme pas la surface de tout le tracé. Essaie une autre boucle ou le mode Mixte.'
+            : error === 'disabled' ? 'Le calcul Valhalla est en attente d’activation.' : error === 'no-route'
             ? 'Aucun itinéraire moto trouvé sur une partie du trajet.' : error === 'unreachable-via'
               ? 'Valhalla ne trouve pas de liaison moto près des points ' + (index + 1) + ' à ' + (index + chunk.length) + '. Déplace ou retire un repère de cette partie.' : error === 'busy'
                 ? 'Le service gratuit est occupé. Réessaie dans un instant.' : 'Le calcul est indisponible pour le moment.');
@@ -436,9 +441,9 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
             </ol>}
             <label className="grid gap-1">Type de trajet
               <select value={preference} disabled={routeBusy} onChange={event => { setPreference(event.target.value as RoutePreference); setSuggested(undefined); }}>
-                <option value="road">Route privilégiée</option>
+                <option value="road">{loop ? 'Route goudronnée uniquement' : 'Route privilégiée'}</option>
                 <option value="mixed">Mixte</option>
-                <option value="trails">Chemins privilégiés</option>
+                <option value="trails">{loop ? 'Chemins non goudronnés uniquement' : 'Chemins privilégiés'}</option>
               </select>
             </label>
             {loop && <div className="grid gap-2 rounded-lg border border-border p-3">

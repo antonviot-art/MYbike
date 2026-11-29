@@ -4,6 +4,7 @@ import { Bookmark, Circle, Flag, Gauge, ImagePlus, MapPin, Maximize, Route, Shar
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { PocketScreen } from './pocket-screen';
+import { closeCircuitTrace } from './circuit-trace';
 import { formatG, type AccelerationStats } from './ride-telemetry';
 import { useCrew } from './context';
 import { CrewShell } from './shell';
@@ -238,7 +239,7 @@ function RideRecorder() {
     const distance = metersBetween(first, point);
     if (distance >= 45) loop.away = true;
     if (loop.away && distance <= 15 && time - loop.started >= 12000 && loop.points.length >= 4) {
-      setFinishedLoop({ points: loop.points, duration: time - loop.started });
+      setFinishedLoop({ points: closeCircuitTrace([...loop.points, point]), duration: time - loop.started });
       cancelLoop();
       toast.success('Boucle fermée. Ta sortie continue de s’enregistrer.');
     }

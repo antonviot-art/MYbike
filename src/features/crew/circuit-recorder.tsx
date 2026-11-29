@@ -12,6 +12,7 @@ import { useTrackRecorder } from './use-track-recorder';
 import { calculateGpxLaps, type LapSample, type LapTrace } from './circuit-gpx';
 import { GpxImport } from './gpx-import';
 import { PocketScreen } from './pocket-screen';
+import { closeCircuitTrace } from './circuit-trace';
 
 export function readLapTimes(value: unknown) {
   return Array.isArray(value) ? value.filter((time): time is number => typeof time === 'number' && Number.isFinite(time) && time > 0) : [];
@@ -55,7 +56,14 @@ function sectorTimes(samples: LapTrace) {
     if (previous) distance += metersBetween([previous[0], previous[1]], [lat, lng]);
     return { distance, time };
   });
-  return [0.25, 0.5, 0.75].map(fraction => points.find(point => point.distance >= distance * fraction)?.time);
+  return [0.25, 0.5, 0.75].map(fraction => {
+    const target = distance * fraction;
+    const index = points.findIndex(point => point.distance >= target);
+    const next = points[index];
+    const previous = points[index - 1];
+    if (!previous || !next || next.distance <= previous.distance) return next?.time;
+    return previous.time + (next.time - previous.time) * (target - previous.distance) / (next.distance - previous.distance);
+  });
 }
 
 export function LapComparison({ value, times }: { value: unknown; times: unknown }) {
@@ -64,7 +72,17 @@ export function LapComparison({ value, times }: { value: unknown; times: unknown
   const [selection, setSelection] = useState<[number, number]>();
   const [open, setOpen] = useState(false);
   const valid = traces.map((trace, index) => trace.length > 1 && laps[index] ? index : -1).filter(index => index >= 0);
-  if (valid.length < 2) return null;
+  if (!valid.length) return null;
+  if (valid.length === 1) {
+    const index = valid[0]!;
+    const splits = [0, ...sectorTimes(traces[index]!), laps[index]];
+    return <details><summary className="cursor-pointer font-semibold">Chronos par secteur</summary>
+      <ol className="mt-2 grid gap-1 text-sm">{splits.slice(1).map((end, index) => {
+        const start = splits[index];
+        return end !== undefined && start !== undefined && end >= start && <li key={index}>Secteur {index + 1} · {formatLap(end - start)}</li>;
+      })}</ol>
+    </details>;
+  }
   const [first, second] = selection && selection.every(index => valid.includes(index)) ? selection : [valid[0]!, valid[1]!];
   const firstTrace = traces[first]!;
   const secondTrace = traces[second]!;
@@ -72,7 +90,7 @@ export function LapComparison({ value, times }: { value: unknown; times: unknown
   const baseSectors = sectorTimes(firstTrace);
   const comparedSectors = sectorTimes(secondTrace);
   return <details className="grid gap-2" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary className="cursor-pointer font-semibold">Comparer deux tours</summary>
+    <summary className="cursor-pointer font-semibold">Chronos par secteur · Comparer deux tours</summary>
     {open && <>
     <div className="mt-2 grid grid-cols-2 gap-2 text-sm">
       {[first, second].map((chosen, slot) => <label className="grid gap-1" key={slot}>{slot ? 'Tour comparé · bleu' : 'Tour de référence'}
@@ -84,10 +102,12 @@ export function LapComparison({ value, times }: { value: unknown; times: unknown
     </div>
     <div className="mt-2"><TrackMap key={first + ':' + second} segments={[mapPoints(firstTrace)]} comparison={mapPoints(secondTrace)} /></div>
     <dl className="mt-2 grid gap-1 text-sm">
-      {baseSectors.map((time, index) => {
-        const other = comparedSectors[index];
-        if (time === undefined || other === undefined) return null;
-        return <div key={index} className="flex justify-between gap-2"><dt>À {(index + 1) * 25} % du tour</dt><dd>{formatLapDelta(other - time)}</dd></div>;
+      {[...baseSectors, laps[first]].map((time, index) => {
+        const other = index === 3 ? laps[second] : comparedSectors[index];
+        const start = index ? baseSectors[index - 1] : 0;
+        const otherStart = index ? comparedSectors[index - 1] : 0;
+        if (time === undefined || other === undefined || start === undefined || otherStart === undefined) return null;
+        return <div key={index} className="flex justify-between gap-2"><dt>Secteur {index + 1}</dt><dd>{formatLap(other - otherStart)} · {formatLapDelta((other - otherStart) - (time - start))}</dd></div>;
       })}
       <div className="flex justify-between gap-2 font-semibold"><dt>À l’arrivée</dt><dd>{formatLapDelta(laps[second]! - laps[first]!)}</dd></div>
     </dl></>}
@@ -310,7 +330,7 @@ export function CircuitRecorder({ blocked, onActive, onExit, onCreated, circuit 
         }
       } else {
         const visibility = form.get('visibility') === 'public' && user ? 'public' : 'private';
-        const segments = gate.current ? [gate.current.firstLap] : draft.segments;
+        const segments = gate.current ? [closeCircuitTrace(gate.current.firstLap)] : draft.segments;
         await add('ride-track', { name: title, pilot: name, visibility, circuit: true, terrain: 'Cross',
           segments, distance: trackDistance(segments), duration: laps[0], maxSpeed: draft.maxSpeed });
       }
