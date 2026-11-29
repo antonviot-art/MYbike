@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { loopTargetError, matchesLoopSurface, rankLoop, repeatedDistance, surfaceDistance, trailLoopPassages } from '@/features/crew/loop-routing';
+import { loopTargetError, matchesLoopSurface, rankLoop, repeatedDistance, surfaceDistance, trailLoopPassages, trailReturnPassages } from '@/features/crew/loop-routing';
 import type { TrackPoint } from '@/features/crew/tracks';
 
 it('counts backtracking on the same road in either direction', () => {
@@ -49,6 +49,17 @@ it('keeps viable fallback loops and ranks a clean new loop first', () => {
   expect(rankLoop(route, 0, options)!.score).toBeLessThan(fallback.score);
   expect(rankLoop(route, 0, { ...options, sameAsLast: true })).toBeDefined();
   expect(rankLoop({ ...route, km: 40 }, 0, options)?.targetExceeded).toBe(true);
+  expect(rankLoop(route, 12.5, { ...options, allowRepeated: true })?.repeatedKm).toBe(12.5);
+});
+
+it('uses a long trail close to the start for a shorter off-road return option', () => {
+  const start: TrackPoint = [48, 5];
+  const first: TrackPoint = [48.001, 5];
+  const last: TrackPoint = [48.03, 5];
+  expect(trailReturnPassages(start, [
+    { first: [48.04, 5], last: [48.05, 5], meters: 1100 },
+    { first, last, meters: 4200 },
+  ], 30, 0)).toEqual([first, last, first]);
 });
 
 it('reports kilometers by surface and keeps missing classifications separate', () => {

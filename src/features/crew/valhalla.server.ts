@@ -127,7 +127,7 @@ export async function routingResponse(request: Request) {
   if (origin !== 'https://mybikee.onrender.com' && origin !== new URL(request.url).origin) return reply({ error: 'origin' }, 403);
   if (!request.headers.get('content-type')?.startsWith('application/json')) return reply({ error: 'input' }, 400);
 
-  let input: { start?: unknown; end?: unknown; preference?: unknown; via?: unknown; strictEnd?: unknown; automaticLoop?: unknown; strictSurface?: unknown; includeSurface?: unknown; trailAnchorsRadius?: unknown; useTrailAnchors?: unknown };
+  let input: { start?: unknown; end?: unknown; preference?: unknown; via?: unknown; strictEnd?: unknown; automaticLoop?: unknown; strictSurface?: unknown; includeSurface?: unknown; trailAnchorsRadius?: unknown; useTrailAnchors?: unknown; allowTrailReturn?: unknown };
   try {
     const body = await request.text();
     if (body.length > 4096) return reply({ error: 'input' }, 400);
@@ -146,10 +146,11 @@ export async function routingResponse(request: Request) {
   if (!locations || !Object.hasOwn(profiles, preference)) return reply({ error: 'input' }, 400);
   const automaticLoop = input.automaticLoop === true && locations[0]![0] === locations.at(-1)![0] && locations[0]![1] === locations.at(-1)![1];
   const anchored = automaticLoop && input.useTrailAnchors === true;
+  const allowTrailReturn = anchored && preference === 'trails' && input.allowTrailReturn === true;
   const wideLoop = automaticLoop && !anchored && via.length === 2;
   const strictSurface = input.strictSurface === true && preference === 'road';
   const includeSurface = input.includeSurface === true || strictSurface;
-  const key = JSON.stringify([preference, automaticLoop, wideLoop, anchored, strictSurface, includeSurface, input.strictEnd === true, locations.map(point => point.map(value => Number(value.toFixed(5))))]);
+  const key = JSON.stringify([preference, automaticLoop, wideLoop, anchored, allowTrailReturn, strictSurface, includeSurface, input.strictEnd === true, locations.map(point => point.map(value => Number(value.toFixed(5))))]);
   const entry = cache.get(key);
   if (entry && entry.expires > Date.now()) return reply(entry.route);
   if (running || Date.now() - lastRequest < 1200) return reply({ error: 'busy' }, 429);
@@ -163,7 +164,7 @@ export async function routingResponse(request: Request) {
       headers,
       signal: AbortSignal.timeout(12000),
       body: JSON.stringify({
-        locations: locations.map(([lat, lon], index) => ({ lat, lon, type: automaticLoop && index > 0 && index < locations.length - 1 ? 'break_through' : 'break',
+        locations: locations.map(([lat, lon], index) => ({ lat, lon, type: automaticLoop && !allowTrailReturn && index > 0 && index < locations.length - 1 ? 'break_through' : 'break',
           radius: 0, search_cutoff: index === 0 || index === locations.length - 1 ? Math.max(250, passageTolerance) : passageTolerance, rank_candidates: true,
         })),
         costing: 'motorcycle', costing_options: { motorcycle: profiles[preference] },

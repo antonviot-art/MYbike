@@ -35,6 +35,23 @@ export function trailLoopPassages(start: TrackPoint, targets: [TrackPoint, Track
   return pairs.length === 4 ? pairs : undefined;
 }
 
+export function trailReturnPassages(start: TrackPoint, anchors: TrailAnchor[], targetKm: number, attempt: number) {
+  const ranked = anchors.flatMap(anchor => {
+    const firstDistance = metersBetween(start, anchor.first);
+    const lastDistance = metersBetween(start, anchor.last);
+    const approach = Math.min(firstDistance, lastDistance);
+    const near = firstDistance <= lastDistance ? anchor.first : anchor.last;
+    const far = near === anchor.first ? anchor.last : anchor.first;
+    const estimatedKm = 2 * (approach + anchor.meters * 0.76) / 1000;
+    if (estimatedKm < Math.min(2, targetKm / 4)) return [];
+    const expectedTrailShare = anchor.meters * 0.76 / (approach + anchor.meters * 0.76);
+    const score = expectedTrailShare * 3 - Math.abs(estimatedKm - targetKm) / Math.max(targetKm, 1) * 0.25;
+    return [{ near, far, score }];
+  }).sort((a, b) => b.score - a.score);
+  const selected = ranked[attempt];
+  return selected ? [selected.near, selected.far, selected.near] : undefined;
+}
+
 export function surfaceDistance(edges: { surface?: string; length?: number }[], routeKm: number): SurfaceDistance | undefined {
   if (!edges.length || edges.some(edge => !Number.isFinite(edge.length) || edge.length! < 0)) return undefined;
   const counts: SurfaceDistance = { paved: 0, trails: 0, unknown: 0 };
@@ -97,13 +114,14 @@ export function loopTargetError(route: { km: number; seconds: number }, km?: num
 }
 
 export function rankLoop(route: { km: number; seconds: number; surface?: SurfaceDistance }, repeatedKm: number, options: {
-  km?: number | undefined; minutes?: number | undefined; favorTrails: boolean; sameAsLast: boolean;
+  km?: number | undefined; minutes?: number | undefined; favorTrails: boolean; sameAsLast: boolean; allowRepeated?: boolean;
 }) {
-  if (route.km <= 0 || repeatedKm / route.km >= 0.4) return undefined;
+  if (route.km <= 0 || (!options.allowRepeated && repeatedKm / route.km >= 0.4)) return undefined;
   const target = loopTargetError(route, options.km, options.minutes);
   const trailShare = (route.surface?.trails ?? 0) / route.km;
   const clean = repeatedKm <= 0.025 && !target.exceeds && (!options.favorTrails || trailShare > 0);
-  const score = (clean ? 0 : 8) + 7 * repeatedKm / route.km + target.average + (target.exceeds ? 2 : 0)
+  const score = (clean ? 0 : options.allowRepeated ? 0.5 : 8) + (options.allowRepeated ? 2 : 7) * repeatedKm / route.km
+    + target.average * (options.allowRepeated ? 0.35 : 1) + (target.exceeds ? 2 : 0)
     + (options.sameAsLast ? 0.65 : 0) - (options.favorTrails ? trailShare * 2 : 0);
   return { score, repeatedKm, targetExceeded: target.exceeds };
 }

@@ -12,7 +12,7 @@ import { useInitialPosition } from './use-initial-position';
 import type { RoutePreference, SuggestedRide } from './valhalla.server';
 import { toast } from 'sonner';
 import { resizePhoto } from './photo-crop';
-import { loopTargetError, matchesLoopSurface, rankLoop, repeatedDistance, trailLoopPassages, type SurfaceDistance, type TrailAnchor } from './loop-routing';
+import { loopTargetError, matchesLoopSurface, rankLoop, repeatedDistance, trailLoopPassages, trailReturnPassages, type SurfaceDistance, type TrailAnchor } from './loop-routing';
 import { connectCommunityTrails, loadMappedWays, unmappedTrails, type TrailBounds } from './community-trails';
 
 const noPoints: Point[] = [];
@@ -305,7 +305,7 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
           return;
         }
         const ranked = rankLoop(combined, repeatedDistance(combined.points), { km: Number(loopKm) || undefined,
-          minutes: Number(loopMinutes) || undefined, favorTrails: preference === 'trails', sameAsLast: false });
+          minutes: Number(loopMinutes) || undefined, favorTrails: preference === 'trails', sameAsLast: false, allowRepeated: preference === 'trails' });
         if (!ranked) { setRouteError('Ces points forment surtout un aller-retour. Déplace ou retire un passage pour fermer la boucle.'); return; }
         setSuggested({ ...combined, viaOffset: 0, repeatedKm: ranked.repeatedKm, targetExceeded: ranked.targetExceeded });
       } else setSuggested({ ...combined, viaOffset: preferredStart ? 0 : 1 });
@@ -351,18 +351,22 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
         }).catch(() => undefined);
         if (response?.ok) anchors = await response.json() as TrailAnchor[];
       }
-      for (let attempt = 0; attempt < (anchors.length >= 2 ? 6 : 4); attempt++) {
+      const loopAttempts = anchors.length >= 2 && preference === 'trails' ? 4 : anchors.length >= 2 ? 6 : 4;
+      const returnAttempts = preference === 'trails' ? Math.min(4, anchors.length) : 0;
+      for (let attempt = 0; attempt < loopAttempts + returnAttempts; attempt++) {
+        if (attempt >= loopAttempts && best && best.repeatedKm <= best.route.km * 0.1 && best.score < 0) break;
         const center = loopDirection === 'auto' ? attempt * 92 + Math.random() * 32 : (Math.random() - 0.5) * 80;
         const spread = 32 + Math.random() * 36;
-        const scale = 0.82 + Math.random() * 0.36;
+        const scale = (0.82 + Math.random() * 0.36) * (preference === 'trails' ? [1, 0.72, 0.52, 0.9][attempt % 4]! : 1);
         const targets: [Point, Point] = [pointAt(center - spread, scale), pointAt(center + spread, scale)];
         const passages = trailLoopPassages(start, targets, anchors, Math.floor(attempt / 2));
-        const anchoredVia = passages && (attempt % 3 === 0 ? passages
+        const allowTrailReturn = attempt >= loopAttempts;
+        const anchoredVia = allowTrailReturn ? trailReturnPassages(start, anchors, targetKm, attempt - loopAttempts) : passages && (attempt % 3 === 0 ? passages
           : attempt % 3 === 1 ? passages.slice(0, 2) : passages.slice(2));
         const via = anchoredVia ?? targets;
         const request = {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ start, end: start, via, preference, automaticLoop: true, strictSurface: true, includeSurface: true, useTrailAnchors: Boolean(anchoredVia) }),
+          body: JSON.stringify({ start, end: start, via, preference, automaticLoop: true, strictSurface: true, includeSurface: true, useTrailAnchors: Boolean(anchoredVia), allowTrailReturn }),
         };
         let response = await fetch('/api/moto-route', request);
         if (response.status === 429) {
@@ -376,6 +380,7 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
         }
         const route = await response.json() as SuggestedRide;
         if (route.km <= 0 || route.points.length < 4 || metersBetween(route.points[0]!, route.points.at(-1)!) > 60) continue;
+        if (allowTrailReturn && route.km < Math.min(3, targetKm / 3)) continue;
         if (!matchesLoopSurface(route.surface, preference)) {
           if (route.surface) terrainRejected = true;
           else surfaceUnavailable = true;
@@ -389,7 +394,7 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
         }
         const repeat = repeatedDistance(route.points);
         const signature = JSON.stringify(route.points.filter((_, index) => index % 8 === 0));
-        const ranked = rankLoop(route, repeat, { km, minutes, favorTrails: preference === 'trails', sameAsLast: signature === lastLoop.current });
+        const ranked = rankLoop(route, repeat, { km, minutes, favorTrails: preference === 'trails', sameAsLast: signature === lastLoop.current, allowRepeated: preference === 'trails' });
         if (ranked) {
           const balance = preference === 'mixed' ? Math.abs(route.surface!.trails / route.km - 0.5) * 2 : 0;
           const score = ranked.score + balance;
@@ -567,7 +572,7 @@ export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId
                 <label className="grid gap-1">Durée (min)<input type="number" inputMode="numeric" min={10} max={360} value={loopMinutes} placeholder="Facultatif" onChange={event => setLoopMinutes(event.target.value)} /></label>
               </div>
               <label className="grid gap-1">Direction de la boucle<select value={loopDirection} onChange={event => setLoopDirection(event.target.value)}><option value="auto">Aléatoire</option><option value="nord">Nord</option><option value="est">Est</option><option value="sud">Sud</option><option value="ouest">Ouest</option></select></label>
-              <p className="text-xs text-muted-foreground">La durée est indicative. Tu peux poser des passages sur la carte pour personnaliser la boucle.</p>
+              <p className="text-xs text-muted-foreground">Distance et durée indicatives pour toute la sortie, retour compris. En mode Chemins, la sortie peut être plus courte et repasser sur un chemin.</p>
               <Button disabled={routeBusy} onClick={proposeLoop}>{routeBusy ? 'Calcul…' : 'Proposer une boucle'}</Button>
             </div>}
             {!loop && <Button disabled={routeBusy} onClick={() => void calculateRoute()}>{routeBusy ? 'Calcul…' : 'Calculer'}</Button>}
