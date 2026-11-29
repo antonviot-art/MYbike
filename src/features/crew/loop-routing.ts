@@ -114,6 +114,13 @@ export function loopTargetError(route: { km: number; seconds: number }, km?: num
     exceeds: Boolean((km && route.km > km * 1.5) || (minutes && route.seconds / 60 > minutes * 1.5)) };
 }
 
+export function isSuggestedLoop(route: { km: number; seconds: number }, repeatedKm: number, distance?: number, minutes?: number) {
+  if (route.km <= 0 || repeatedKm > route.km * 0.2) return false;
+  if (distance && (route.km < distance * 0.7 || route.km > distance * 1.35)) return false;
+  const actualMinutes = route.seconds / 60;
+  return !minutes || (actualMinutes >= minutes * 0.65 && actualMinutes <= minutes * 1.5);
+}
+
 export function rankLoop(route: { km: number; seconds: number; surface?: SurfaceDistance }, repeatedKm: number, options: {
   km?: number | undefined; minutes?: number | undefined; favorTrails: boolean; sameAsLast: boolean; allowRepeated?: boolean;
 }) {

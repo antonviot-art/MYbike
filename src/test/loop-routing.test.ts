@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { loopTargetError, matchesLoopSurface, rankLoop, repeatedDistance, surfaceDistance, trailLoopPassages, trailReturnPassages } from '@/features/crew/loop-routing';
+import { isSuggestedLoop, loopTargetError, matchesLoopSurface, rankLoop, repeatedDistance, surfaceDistance, trailLoopPassages, trailReturnPassages } from '@/features/crew/loop-routing';
 import type { TrackPoint } from '@/features/crew/tracks';
 
 it('counts backtracking on the same road in either direction', () => {
@@ -38,6 +38,12 @@ it('checks distance and duration independently when supplied', () => {
   expect(loopTargetError(route, 25).exceeds).toBe(true);
   expect(loopTargetError(route, undefined, 45).exceeds).toBe(false);
   expect(loopTargetError(route)).toEqual({ average: 0, exceeds: false });
+});
+
+it('keeps short trips and out-and-backs out of the main loop result', () => {
+  expect(isSuggestedLoop({ km: 8, seconds: 1500 }, 3.9, 30)).toBe(false);
+  expect(isSuggestedLoop({ km: 28, seconds: 3200 }, 13.9, 30)).toBe(false);
+  expect(isSuggestedLoop({ km: 27, seconds: 3200 }, 1.8, 30)).toBe(true);
 });
 
 it('keeps viable fallback loops and ranks a clean new loop first', () => {
