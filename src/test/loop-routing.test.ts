@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { isSuggestedLoop, loopTargetError, matchesLoopSurface, rankLoop, repeatedDistance, surfaceDistance, trailLoopPassages, trailReturnPassages } from '@/features/crew/loop-routing';
+import { isSuggestedLoop, loopSignature, loopTargetError, rankLoop, repeatedDistance, surfaceDistance } from '@/features/crew/loop-routing';
 import type { TrackPoint } from '@/features/crew/tracks';
 
 it('counts backtracking on the same road in either direction', () => {
@@ -8,24 +8,6 @@ it('counts backtracking on the same road in either direction', () => {
   const turn: TrackPoint = [48.001, 5.001];
   expect(repeatedDistance([start, junction, turn, start])).toBe(0);
   expect(repeatedDistance([start, junction, turn, junction, start])).toBeCloseTo(0.186, 3);
-});
-
-it('rejects a mostly paved loop in trails and requires a balanced mix', () => {
-  expect(matchesLoopSurface({ trails: 0.2, paved: 29.8, unknown: 0 }, 'trails')).toBe(false);
-  expect(matchesLoopSurface({ trails: 15, paved: 15, unknown: 0 }, 'trails')).toBe(false);
-  expect(matchesLoopSurface({ trails: 16, paved: 14, unknown: 0 }, 'trails')).toBe(true);
-  expect(matchesLoopSurface({ trails: 14, paved: 16, unknown: 0 }, 'mixed')).toBe(true);
-  expect(matchesLoopSurface({ trails: 20, paved: 10, unknown: 0 }, 'mixed')).toBe(false);
-  expect(matchesLoopSurface({ trails: 12, paved: 10, unknown: 8 }, 'mixed')).toBe(false);
-});
-
-it('places passages at both ends of distinct mapped trails', () => {
-  const first = { first: [48.01, 4.99], last: [48.02, 4.99], meters: 1100 } as const;
-  const second = { first: [48.02, 5.01], last: [48.01, 5.01], meters: 1100 } as const;
-  expect(trailLoopPassages([48, 5], [[48.015, 4.99], [48.015, 5.01]], [
-    { first: [...first.first], last: [...first.last], meters: first.meters },
-    { first: [...second.first], last: [...second.last], meters: second.meters },
-  ], 0)).toEqual([first.first, first.last, second.first, second.last]);
 });
 
 it('finds the return along a road with different geometry points', () => {
@@ -56,17 +38,15 @@ it('keeps viable fallback loops and ranks a clean new loop first', () => {
   expect(rankLoop(route, 0, { ...options, sameAsLast: true })).toBeDefined();
   expect(rankLoop({ ...route, km: 40 }, 0, options)?.targetExceeded).toBe(true);
   expect(rankLoop(route, 12.5, { ...options, allowRepeated: true })?.repeatedKm).toBe(12.5);
+  const pavedLoop = { ...route, surface: { paved: 25, trails: 0, unknown: 0 } };
+  expect(rankLoop(pavedLoop, 0, options)).toBeDefined();
+  expect(rankLoop(route, 0, options)!.score).toBeLessThan(rankLoop(pavedLoop, 0, options)!.score);
+  expect(rankLoop(pavedLoop, 0, options)!.score).toBeLessThan(rankLoop(route, 0, { ...options, sameAsLast: true })!.score);
 });
 
-it('uses a long trail close to the start for a shorter off-road return option', () => {
-  const start: TrackPoint = [48, 5];
-  const first: TrackPoint = [48.001, 5];
-  const last: TrackPoint = [48.03, 5];
-  expect(trailReturnPassages(start, [
-    { first: [48.04, 5], last: [48.05, 5], meters: 1100 },
-    { first, last, meters: 4200 },
-  ], 30, 0)).toEqual([first, last, first]);
-  expect(trailReturnPassages(first, [{ first, last, meters: 4200 }], 30, 0)).toEqual([last]);
+it('recognizes a previously suggested loop ridden in reverse', () => {
+  const points: TrackPoint[] = [[48, 5], [48, 5.04], [48.04, 5.04], [48, 5]];
+  expect(loopSignature(points)).toBe(loopSignature(points.slice().reverse()));
 });
 
 it('reports kilometers by surface and keeps missing classifications separate', () => {
