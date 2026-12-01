@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { PocketScreen } from './pocket-screen';
 import { closeCircuitTrace } from './circuit-trace';
-import { formatG, type AccelerationStats } from './ride-telemetry';
+import { formatG, readAccelerationStats, type AccelerationStats } from './ride-telemetry';
 import { useCrew } from './context';
 import { CrewShell } from './shell';
 import { kilometers, metersBetween, readSegments, trackDistance, type TrackPoint, type TrackStop } from './tracks';
@@ -55,6 +55,7 @@ function DifficultyOptions({ placeholder }: { placeholder: string }) {
 
 const terrains = ['Route', 'Cross', 'Enduro'] as const;
 const dashboardLayoutKey = 'mybike:dashboard-layout';
+const formatSpeed = (kmh: number) => Number.isFinite(kmh) && kmh >= 0 ? kmh.toFixed(1).replace('.', ',') + ' km/h' : '—';
 
 export function RideStats({ distance, duration, motion, maxSpeed, accelerationStats }: {
   distance: number; duration: number; motion?: { meters: number; milliseconds: number } | undefined;
@@ -62,12 +63,11 @@ export function RideStats({ distance, duration, motion, maxSpeed, accelerationSt
   accelerationStats?: AccelerationStats | undefined;
 }) {
   const formatDuration = (ms: number) => Math.floor(ms / 60000) + ' min ' + Math.floor(ms / 1000) % 60 + ' s';
-  const formatSpeed = (kmh: number) => Number.isFinite(kmh) && kmh >= 0 ? kmh.toFixed(1).replace('.', ',') + ' km/h' : '—';
   return <dl className="weather-details">
     <div><dt>Distance</dt><dd>{kilometers(distance)}</dd></div>
     <div><dt>Durée totale</dt><dd>{formatDuration(duration)}</dd></div>
     <div><dt>Temps en mouvement</dt><dd>{motion && motion.milliseconds > 0 ? formatDuration(motion.milliseconds) : '—'}</dd></div>
-    <div><dt>Vitesse max GPS</dt><dd>{formatSpeed(maxSpeed ?? NaN)}</dd></div>
+    <div><dt>Vitesse max GPS</dt><dd>{maxSpeed === undefined ? 'Non enregistrée' : formatSpeed(maxSpeed)}</dd></div>
     <div><dt>Moyenne en mouvement</dt><dd>{formatSpeed(motion ? motion.meters * 3600 / motion.milliseconds : NaN)}</dd></div>
     <div><dt>Moyenne sur la sortie</dt><dd>{formatSpeed(distance * 3600 / duration)}</dd></div>
     {accelerationStats && <>
@@ -75,6 +75,23 @@ export function RideStats({ distance, duration, motion, maxSpeed, accelerationSt
       <div><dt>Pic d’accélération estimé</dt><dd>{formatG(accelerationStats.max)}</dd></div>
     </>}
   </dl>;
+}
+
+function recordedMaxSpeed(payload: CrewRecord['payload']) {
+  const speed = payload['maxSpeed'];
+  return typeof speed === 'number' && Number.isFinite(speed) && speed >= 0 ? speed : undefined;
+}
+
+export function RecordedRideStats({ payload }: { payload: CrewRecord['payload'] }) {
+  const distance = Number(payload['distance']) || 0;
+  const duration = Number(payload['duration']) || 0;
+  if (payload['planned'] === true) return <p>{kilometers(distance)} · {Math.round(duration / 60000)} min estimées</p>;
+  const motion = payload['motion'] as { milliseconds?: unknown; meters?: unknown } | undefined;
+  const milliseconds = Number(motion?.milliseconds);
+  const meters = Number(motion?.meters);
+  return <RideStats distance={distance} duration={duration} maxSpeed={recordedMaxSpeed(payload)}
+    motion={milliseconds > 0 && Number.isFinite(milliseconds) && Number.isFinite(meters) ? { milliseconds, meters } : undefined}
+    accelerationStats={readAccelerationStats(payload['accelerationStats'])} />;
 }
 
 export function TrackMap({ segments, position, stops = [], follow = false, pilots = [], focusPilots = false, photoMarkers = [], comparison, initialPosition, onPoint = ignoreMapClick }: {
@@ -121,6 +138,7 @@ function TrackCard({ record, authors }: { record: CrewRecord; authors: boolean }
   const segments = useMemo(() => readSegments(record.payload['segments']), [record.payload]);
   const { payload, author_id: author } = record;
   const title = String(payload['name'] ?? 'Parcours');
+  const maxSpeed = recordedMaxSpeed(payload);
   const description = String(payload['description'] ?? '');
   const difficulty = rideDifficulty(record, records);
   const editable = !user || user.id === author;
@@ -182,11 +200,12 @@ function TrackCard({ record, authors }: { record: CrewRecord; authors: boolean }
   return <article className="ride-record" id={anchor}>
     <details ref={detail} className="[overflow-anchor:none]" onToggle={event => setOpen(event.currentTarget.open)}>
       <summary className="cursor-pointer font-semibold"><Route className="mr-2 inline text-primary" size={18} />{title}</summary>
-      {open && <div className="mt-3"><TrackMap segments={segments} /></div>}
+      {open && <div className="mt-3 grid gap-3"><RecordedRideStats payload={payload} /><TrackMap segments={segments} /></div>}
     </details>
     <p className="mt-2 text-sm text-muted-foreground">{kilometers(Number(payload['distance']) || 0)} · {Math.round((Number(payload['duration']) || 0) / 60000)} min
       {authors && author && <> · <Link className="underline" to="/pilotes/$pilotId" params={{ pilotId: author }}>{String(payload['pilot'] ?? 'Pilote')}</Link></>}
     </p>
+    {payload['planned'] !== true && maxSpeed !== undefined && <p className="mt-1 text-sm font-medium">Vitesse max GPS · {formatSpeed(maxSpeed)}</p>}
     <div className="mt-2"><DifficultyBadge ride={record} /></div>
     <LapResults value={payload['laps']} />
     {description && <p className="mt-2 whitespace-pre-wrap break-words">{description}</p>}

@@ -6,12 +6,12 @@ import { downloadRideGpx, downloadRideMap } from './offline-ride';
 import { toast } from 'sonner';
 import { CrewShell } from './shell';
 import { resolveMedia, useCrew } from './context';
-import { DifficultyBadge, RideFavorite, RideStats, TrackMap } from './rides';
+import { DifficultyBadge, RecordedRideStats, RideFavorite, TrackMap } from './rides';
 import { createRideSpeed } from './ride-speed';
 import type { RouteManeuver, SuggestedRide } from './valhalla.server';
 import type { livePilots } from './live-location';
 import { kilometers, metersBetween, routeProgress, readSegments, readStops, type TrackPoint } from './tracks';
-import { accelerationG, accumulateG, formatG, readAccelerationStats, type AccelerationStats } from './ride-telemetry';
+import { accelerationG, accumulateG, formatG, type AccelerationStats } from './ride-telemetry';
 import { CircuitRecorder, formatLap, LapComparison, LapResults, readLapTimes, readPocketSessions } from './circuit-recorder';
 import type { CrewRecord } from './data';
 import { PrivateRidePhotos } from './private-ride-photos';
@@ -112,11 +112,6 @@ export function RideDetail({ ride, photos, start, convoy }: {
     return () => { active = false; window.clearInterval(ticker); window.clearTimeout(timeout); navigator.geolocation.clearWatch(id); };
   }, [following]);
 
-  const motion = payload['motion'] as { meters?: unknown; milliseconds?: unknown } | undefined;
-  const movingTime = Number(motion?.milliseconds);
-  const movingDistance = Number(motion?.meters);
-  const motionStats = movingTime > 0 && Number.isFinite(movingTime) && Number.isFinite(movingDistance)
-    ? { milliseconds: movingTime, meters: movingDistance } : undefined;
   const progress = segments.length && position && position.accuracy <= 35 ? routeProgress(position.point, segments) : undefined;
   const distanceToRoute = progress?.distance;
   const offRoute = progress !== undefined && progress.distance > 65;
@@ -217,7 +212,6 @@ export function RideDetail({ ride, photos, start, convoy }: {
     finally { setPublishingCircuit(false); }
   }
 
-  const maxSpeed = typeof payload['maxSpeed'] === 'number' ? payload['maxSpeed'] : undefined;
 
   return <>
     {dashboard && <section className="ride-dashboard ride-dashboard-compact" data-layout="balanced" aria-label="Compteur et guidage" onKeyDown={event => { if (event.key === 'Escape') { if (convoy) convoy.onClose(); else setDashboard(false); } }}>
@@ -266,7 +260,7 @@ export function RideDetail({ ride, photos, start, convoy }: {
         <div hidden={!racing}><CircuitRecorder blocked={following} circuit={ride} onExit={() => setRacing(false)} /></div>
         {readPocketSessions(payload['pocketSessions']).map((session, index) => <CircuitSession key={index} payload={session} />)}
       </>}
-      <RideStats distance={Number(payload['distance']) || 0} duration={Number(payload['duration']) || 0} motion={motionStats} maxSpeed={maxSpeed} accelerationStats={readAccelerationStats(payload['accelerationStats'])} />
+      <RecordedRideStats payload={payload} />
     </section>
     {publicCircuit && <section className="ride-record grid gap-4">
       <h3 className="text-lg font-semibold">Classement de la boucle</h3>
