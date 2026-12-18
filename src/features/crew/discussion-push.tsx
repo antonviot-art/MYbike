@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { supabase } from '@/integrations/supabase/client';
 
 const functionName = 'mybike-discussion-push';
+class PushSessionError extends Error {}
 
 export async function publishMessageNotification(room: string, id: string) {
   await pushAction(room, 'message', { id });
@@ -12,7 +13,7 @@ export async function publishMessageNotification(room: string, id: string) {
 
 async function pushAction<T>(room: string, action: string, details?: Record<string, unknown>) {
   let session = (await supabase.auth.getSession()).data.session;
-  if (!session) throw new Error('Reconnecte-toi à MYbike pour activer les notifications.');
+  if (!session) throw new PushSessionError('Ta session a expiré. Reconnecte-toi pour activer les notifications.');
   const send = (token: string) => supabase.functions.invoke<T>(functionName, {
     headers: { Authorization: 'Bearer ' + token },
     body: { room, action, ...details },
@@ -20,10 +21,11 @@ async function pushAction<T>(room: string, action: string, details?: Record<stri
   let result = await send(session.access_token);
   if (result.error?.context?.status === 401) {
     session = (await supabase.auth.refreshSession()).data.session;
-    if (!session) throw new Error('Ta session a expiré. Reconnecte-toi puis réessaie.');
+    if (!session) throw new PushSessionError('Ta session a expiré. Reconnecte-toi pour activer les notifications.');
     result = await send(session.access_token);
   }
   if (result.error || !result.data) {
+    if (result.error?.context?.status === 401) throw new PushSessionError('Ta session a expiré. Reconnecte-toi pour activer les notifications.');
     if (result.error?.context?.status === 403) throw new Error('Les alertes de cette discussion ne sont pas accessibles à ton compte.');
     throw new Error('Le service de notifications ne répond pas. Réessaie dans un instant.');
   }
@@ -77,7 +79,16 @@ export function DiscussionPush({ room, onEnabled }: { room: string; onEnabled?: 
       setConfig({ ...settings, enabled });
       if (enabled) onEnabled?.();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Impossible de modifier les notifications.');
+      if (error instanceof PushSessionError) {
+        toast.error(error.message, {
+          duration: 10000,
+          action: { label: 'Se reconnecter', onClick: () => {
+            void supabase.auth.signOut({ scope: 'local' }).then(({ error }) => {
+              if (error) toast.error('Impossible de fermer cette session. Réessaie depuis les paramètres.');
+            }).catch(() => toast.error('Impossible de fermer cette session.'));
+          } },
+        });
+      } else toast.error(error instanceof Error ? error.message : 'Impossible de modifier les notifications.');
     } finally { setBusy(false); }
   }
 
@@ -94,7 +105,7 @@ export function NotificationWelcome({ userId }: { userId: string }) {
   const key = 'mybike:notification-welcome:' + userId;
   const [visible, setVisible] = useState(false);
   useEffect(() => {
-    if (!('Notification' in window) || !('PushManager' in window) || Notification.permission !== 'default') return;
+    if (!('Notification' in window) || !('PushManager' in window) || Notification.permission === 'denied') return;
     try { setVisible(localStorage.getItem(key) !== 'seen'); } catch { setVisible(true); }
   }, [key]);
 

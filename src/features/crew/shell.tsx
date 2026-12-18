@@ -100,7 +100,7 @@ export function CrewShell({ tab, immersive = false, children }: { tab: string; i
   }
 
   function signOut() {
-    void supabase.auth.signOut().then(({ error }) => {
+    void supabase.auth.signOut({ scope: 'local' }).then(({ error }) => {
       if (error) toast.error('La déconnexion a échoué. Réessayez.');
       else {
         setSettings(false);
