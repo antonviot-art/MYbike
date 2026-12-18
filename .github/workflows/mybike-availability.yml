@@ -2,7 +2,8 @@ name: Disponibilité MYbike
 
 on:
   schedule:
-    - cron: '4,14,24,34,44,54 * * * *'
+    - cron: '4,14,24,34,44,54 7-22 * * *'
+      timezone: Europe/Paris
   workflow_dispatch:
 
 permissions: {}
