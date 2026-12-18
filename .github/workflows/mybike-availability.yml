@@ -1,0 +1,23 @@
+name: Disponibilité MYbike
+
+on:
+  schedule:
+    - cron: '4,14,24,34,44,54 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: mybike-availability
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Vérifier Render
+        run: |
+          set -o pipefail
+          curl --fail --silent --show-error --max-time 80 https://mybikee.onrender.com/mybike-startup.html |
+            grep 'id="mybike-startup-screen"' > /dev/null
