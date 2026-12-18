@@ -102,7 +102,15 @@ export function CrewShell({ tab, immersive = false, children }: { tab: string; i
   function signOut() {
     void supabase.auth.signOut().then(({ error }) => {
       if (error) toast.error('La déconnexion a échoué. Réessayez.');
-      else setSettings(false);
+      else {
+        setSettings(false);
+        if ('serviceWorker' in navigator && 'PushManager' in window) {
+          void navigator.serviceWorker.getRegistration('/').then(async registration => {
+            const subscription = await registration?.pushManager.getSubscription();
+            await subscription?.unsubscribe();
+          }).catch(() => {});
+        }
+      }
     });
   }
 

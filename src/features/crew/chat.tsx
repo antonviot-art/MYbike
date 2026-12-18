@@ -1,3 +1,4 @@
+import { DiscussionPush, publishMessageNotification } from './discussion-push';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ArrowLeft, BarChart3, Camera, Copy, Download, ImagePlus, MapPin, MessageSquare, Mic, Plus, Send, Square, UserPlus, UsersRound } from 'lucide-react';
 import { toast } from 'sonner';
@@ -265,11 +266,13 @@ function Conversation({ room, onBack, onPhoto }: { room: Room; onBack: () => voi
     if (feed.current) feed.current.scrollTop = feed.current.scrollHeight;
   }, [entries.length]);
 
-  function post(body: Record<string, unknown>) {
-    return add('message', {
+  async function post(body: Record<string, unknown>) {
+    const id = await add('message', {
       room: room.id, name, pilot: name.charAt(0), ...body,
       time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
     });
+    if (user && id) void publishMessageNotification(room.id, id).catch(() => {});
+    return id;
   }
 
   async function send(event: FormEvent<HTMLFormElement>) {
@@ -383,6 +386,7 @@ function Conversation({ room, onBack, onPhoto }: { room: Room; onBack: () => voi
         <Button variant="ghost" size="icon" onClick={onBack} aria-label="Toutes les discussions"><ArrowLeft /></Button>
         <RoomAvatar room={room} />
         <h2 className="min-w-0 flex-1 truncate text-lg font-semibold">{room.label}</h2>
+        {user && <DiscussionPush room={room.id} />}
         {user && room.code && <Button variant="outline" size="sm" onClick={() => void inviteFriend()} aria-label="Inviter un ami">
           <UserPlus /><span className="hidden sm:inline">Inviter un ami</span>
         </Button>}

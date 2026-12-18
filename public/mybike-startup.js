@@ -1,4 +1,4 @@
-const cacheName = 'mybike-startup-v6';
+const cacheName = 'mybike-startup-v7';
 const fallbackPath = '/mybike-startup.html';
 const routes = new Set(['/', '/discussion', '/vehicules', '/map', '/parcours', '/rasso', '/medias']);
 
@@ -40,5 +40,27 @@ self.addEventListener('fetch', event => {
       headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
     });
     return (await network) ?? Response.error();
+  })());
+});
+
+
+self.addEventListener('push', event => {
+  let payload = {};
+  try { payload = event.data?.json() ?? {}; } catch { /* Use the generic message. */ }
+  event.waitUntil(self.registration.showNotification('MYbike', {
+    body: 'Nouveau message dans Discussion',
+    tag: typeof payload.tag === 'string' ? payload.tag : 'mybike-discussion',
+    icon: '/favicon.ico',
+  }));
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    const target = new URL('/discussion', self.location.origin).href;
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const discussion = windows.find(client => client.url === target);
+    if (discussion) await discussion.focus();
+    else await self.clients.openWindow(target);
   })());
 });

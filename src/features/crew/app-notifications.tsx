@@ -39,6 +39,15 @@ export function AppNotifications() {
             <p><strong>Android</strong> · Dans Chrome, touche ⋮ puis Ajouter à l’écran d’accueil ou Installer l’application, selon l’option proposée.</p>
           </div>
         </details>
+        <details className="rounded-md border p-2 text-sm">
+          <summary className="cursor-pointer font-medium">Recevoir les nouveaux messages</summary>
+          <ol className="mt-2 list-decimal space-y-1 pl-5">
+            <li>Sur iPhone, ouvre MYbike depuis son icône sur l’écran d’accueil.</li>
+            <li>Dans Discussion, ouvre le groupe qui t’intéresse.</li>
+            <li>Touche la cloche du groupe et accepte les notifications du téléphone.</li>
+            <li>Pour couper les alertes de ce groupe, touche à nouveau sa cloche.</li>
+          </ol>
+        </details>
         <Button variant="ghost" className="justify-start" onClick={() => void shareApp()}><Share2 /> Partager MYbike</Button>
       </div>
     </PopoverContent>
