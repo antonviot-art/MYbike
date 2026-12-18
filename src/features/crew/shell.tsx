@@ -9,6 +9,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { resolveMedia, useCrew } from './context';
 import { frenchRegions } from './regions';
 import { Friends } from './friends';
+import { AppNotifications } from './app-notifications';
 import { AvatarCropFields, croppedAvatar } from './photo-crop';
 
 const tabs = [
@@ -116,6 +117,7 @@ export function CrewShell({ tab, immersive = false, children }: { tab: string; i
           <div className="flex items-center gap-1 sm:gap-3">
             {user && <>
               <Friends key={user.id} />
+              <AppNotifications />
               <Button variant="ghost" className="gap-1 px-1 sm:px-2" onClick={() => setSettings('menu')} aria-label="Paramètres" title="Paramètres">
                 {firstName && <Avatar pilot={firstName.charAt(0).toUpperCase()} userId={user.id} />}
                 <Settings />

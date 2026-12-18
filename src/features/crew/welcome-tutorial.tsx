@@ -21,6 +21,8 @@ const quick = [
   { title: 'Retrouve tes potes', icon: MessageSquare, text: 'Rejoins leur discussion avec un code, puis retrouve les rendez-vous et les convois dans Rasso.' },
 ] as const;
 
+export const replayTutorialEvent = 'mybike:replay-tutorial';
+
 export function WelcomeTutorial() {
   const { user, firstName } = useCrew();
   const id = user?.id;
@@ -36,7 +38,23 @@ export function WelcomeTutorial() {
     setReady(true);
   }, [key]);
 
+  const [replay, setReplay] = useState(false);
+
+  useEffect(() => {
+    function restart() {
+      setMode(undefined);
+      setIndex(0);
+      setReplay(true);
+    }
+    window.addEventListener(replayTutorialEvent, restart);
+    return () => window.removeEventListener(replayTutorialEvent, restart);
+  }, []);
+
   function finish() {
+    if (replay) {
+      setReplay(false);
+      return;
+    }
     setDone(true);
     try { localStorage.setItem(key, 'done'); } catch { /* Allow continuing. */ }
     void supabase.auth.updateUser({ data: { mybike_tutorial_v1: true } }).catch(() => {});
@@ -46,7 +64,7 @@ export function WelcomeTutorial() {
     firstName && frenchRegions.includes(user.user_metadata['region']));
   const steps = mode === 'detailed' ? detailed : quick;
   const step = steps[index];
-  return <Dialog open={open} onOpenChange={value => { if (!value) finish(); }}>
+  return <Dialog open={open || replay} onOpenChange={value => { if (!value) finish(); }}>
     <DialogContent className="max-h-[90dvh] overflow-y-auto" hideCloseButton>
       {mode && step ? <>
         <p className="text-sm text-muted-foreground" aria-live="polite">Étape {index + 1} sur {steps.length}</p>
