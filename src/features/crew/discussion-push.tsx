@@ -7,13 +7,27 @@ import { supabase } from '@/integrations/supabase/client';
 const functionName = 'mybike-discussion-push';
 
 export async function publishMessageNotification(room: string, id: string) {
-  await supabase.functions.invoke(functionName, { body: { action: 'message', room, id } });
+  await pushAction(room, 'message', { id });
 }
 
 async function pushAction<T>(room: string, action: string, details?: Record<string, unknown>) {
-  const { data, error } = await supabase.functions.invoke<T>(functionName, { body: { room, action, ...details } });
-  if (error || !data) throw new Error('Le service de notifications est momentanément indisponible.');
-  return data;
+  let session = (await supabase.auth.getSession()).data.session;
+  if (!session) throw new Error('Reconnecte-toi à MYbike pour activer les notifications.');
+  const send = (token: string) => supabase.functions.invoke<T>(functionName, {
+    headers: { Authorization: 'Bearer ' + token },
+    body: { room, action, ...details },
+  });
+  let result = await send(session.access_token);
+  if (result.error?.context?.status === 401) {
+    session = (await supabase.auth.refreshSession()).data.session;
+    if (!session) throw new Error('Ta session a expiré. Reconnecte-toi puis réessaie.');
+    result = await send(session.access_token);
+  }
+  if (result.error || !result.data) {
+    if (result.error?.context?.status === 403) throw new Error('Les alertes de cette discussion ne sont pas accessibles à ton compte.');
+    throw new Error('Le service de notifications ne répond pas. Réessaie dans un instant.');
+  }
+  return result.data;
 }
 
 function applicationKey(value: string) {
@@ -21,7 +35,7 @@ function applicationKey(value: string) {
   return Uint8Array.from(atob(padded.replace(/-/g, '+').replace(/_/g, '/')), char => char.charCodeAt(0));
 }
 
-export function DiscussionPush({ room }: { room: string }) {
+export function DiscussionPush({ room, onEnabled }: { room: string; onEnabled?: () => void }) {
   const [config, setConfig] = useState<{ publicKey: string; enabled: boolean }>();
   const [supported, setSupported] = useState<boolean>();
   const [busy, setBusy] = useState(false);
@@ -39,38 +53,62 @@ export function DiscussionPush({ room }: { room: string }) {
   }, [room]);
 
   async function toggle() {
-    if (!config || busy) return;
+    if (busy) return;
     setBusy(true);
     try {
-      if (!config.enabled && await Notification.requestPermission() !== 'granted') {
+      if (!config?.enabled && await Notification.requestPermission() !== 'granted') {
         toast.info('Autorise les notifications dans les réglages de ton téléphone.');
         return;
       }
       const registration = await navigator.serviceWorker.getRegistration('/');
       if (!registration?.active) throw new Error('Rouvre MYbike pour terminer son installation.');
       let subscription = await registration.pushManager.getSubscription();
-      if (config.enabled) {
+      const settings = config ?? await pushAction<{ publicKey: string; enabled: boolean }>(room, 'status', { endpoint: subscription?.endpoint });
+      if (settings.enabled && !onEnabled) {
         if (subscription) await pushAction(room, 'unsubscribe', { endpoint: subscription.endpoint });
         toast.success('Notifications coupées pour cette discussion.');
       } else {
-        subscription ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: applicationKey(config.publicKey) });
+        subscription ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: applicationKey(settings.publicKey) });
         const saved = subscription.toJSON();
         await pushAction(room, 'subscribe', { endpoint: subscription.endpoint, ...saved.keys });
         toast.success('Notifications activées pour cette discussion.');
       }
-      setConfig({ ...config, enabled: !config.enabled });
+      const enabled = onEnabled ? true : !settings.enabled;
+      setConfig({ ...settings, enabled });
+      if (enabled) onEnabled?.();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Impossible de modifier les notifications.');
     } finally { setBusy(false); }
   }
 
-  return <Button type="button" size="icon" variant="ghost" aria-pressed={config?.enabled ?? false}
+  return <Button type="button" size={onEnabled ? "sm" : "icon"} variant={onEnabled ? "default" : "ghost"} aria-pressed={config?.enabled ?? false}
     aria-label={config?.enabled ? 'Couper les notifications de cette discussion' : 'Activer les notifications de cette discussion'}
     disabled={busy || supported === undefined} onClick={() => {
       if (!supported) { toast.info('Sur iPhone, ouvre MYbike depuis son icône sur l’écran d’accueil.'); return; }
-      if (!config) { toast.info('Les notifications sont indisponibles. Rouvre la discussion pour réessayer.'); return; }
       void toggle();
     }}>
-    {config?.enabled ? <Bell /> : <BellOff />}
+    {config?.enabled ? <Bell /> : <BellOff />}{onEnabled && "Activer les notifications"}
   </Button>;
+}
+export function NotificationWelcome({ userId }: { userId: string }) {
+  const key = 'mybike:notification-welcome:' + userId;
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!('Notification' in window) || !('PushManager' in window) || Notification.permission !== 'default') return;
+    try { setVisible(localStorage.getItem(key) !== 'seen'); } catch { setVisible(true); }
+  }, [key]);
+
+  function dismiss() {
+    try { localStorage.setItem(key, 'seen'); } catch { /* Dismiss for this visit. */ }
+    setVisible(false);
+  }
+
+  return visible ? <aside className="fixed inset-x-4 bottom-24 z-40 mx-auto grid max-w-sm gap-2 rounded-xl border bg-card p-4 shadow-lg">
+    <strong>Reçois les messages de MYbike</strong>
+    <p className="text-sm text-muted-foreground">Active les alertes du chat général sur ce téléphone. Pour un groupe privé, utilise sa cloche dans Discussion.</p>
+    <div className="flex flex-wrap gap-2">
+      <DiscussionPush room="general" onEnabled={dismiss} />
+      <Button size="sm" variant="ghost" onClick={dismiss}>Plus tard</Button>
+    </div>
+  </aside> : null;
 }

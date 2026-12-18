@@ -1,3 +1,4 @@
+import { NotificationWelcome } from '@/features/crew/discussion-push';
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   Outlet,
@@ -152,5 +153,5 @@ function AccountGate() {
   if (pathname === '/reset-password') return <Outlet />;
   if (!authReady) return <main className="grid min-h-screen place-items-center p-6"><p role="status">Vérification de ta connexion…</p></main>;
   if (!user || user.is_anonymous) return <AccountEntry preferSignIn={pathname === '/discussion'} />;
-  return <><Outlet /><WelcomeTutorial key={user.id} /></>;
+  return <><Outlet /><WelcomeTutorial key={user.id} /><NotificationWelcome key={user.id} userId={user.id} /></>;
 }
