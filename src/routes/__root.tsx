@@ -147,9 +147,10 @@ function RootComponent() {
 }
 
 function AccountGate() {
-  const { user } = useCrew();
+  const { user, authReady } = useCrew();
   const pathname = useRouterState({ select: state => state.location.pathname });
   if (pathname === '/reset-password') return <Outlet />;
+  if (!authReady) return <main className="grid min-h-screen place-items-center p-6"><p role="status">Vérification de ta connexion…</p></main>;
   if (!user || user.is_anonymous) return <AccountEntry preferSignIn={pathname === '/discussion'} />;
   return <><Outlet /><WelcomeTutorial key={user.id} /></>;
 }

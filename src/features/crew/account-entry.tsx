@@ -55,6 +55,7 @@ export function AccountEntry({ preferSignIn = false }: { preferSignIn?: boolean 
           return;
         }
       }
+      void navigator.storage?.persist?.().catch(() => {});
     } catch {
       setError('Le service est momentanément indisponible. Réessaie.');
     } finally {
