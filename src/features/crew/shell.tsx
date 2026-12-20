@@ -10,6 +10,7 @@ import { resolveMedia, useCrew } from './context';
 import { frenchRegions } from './regions';
 import { Friends } from './friends';
 import { AppNotifications } from './app-notifications';
+import { NotificationTestButton } from './discussion-push';
 import { AvatarCropFields, croppedAvatar } from './photo-crop';
 
 const tabs = [
@@ -155,6 +156,7 @@ export function CrewShell({ tab, immersive = false, children }: { tab: string; i
           <DialogTitle className="font-display text-3xl">{settingsPage === 'profile' ? 'Profil' : settingsPage === 'account' ? 'Compte' : 'Paramètres'}</DialogTitle>
           <DialogDescription>{settingsPage === 'profile' ? 'Photo et informations visibles sur MYbike.' : settingsPage === 'account' ? 'Adresse e-mail et sécurité de connexion.' : 'Gère ton profil et ton compte MYbike.'}</DialogDescription>
           {settingsPage === 'menu' && <div className="grid gap-2">
+            <NotificationTestButton region={region} />
             <Button variant="outline" onClick={() => setSettings('profile')}>Paramètres du profil</Button>
             <Button variant="outline" onClick={() => setSettings('account')}>Réglages du compte</Button>
           </div>}

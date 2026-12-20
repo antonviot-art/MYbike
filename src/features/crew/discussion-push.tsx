@@ -5,6 +5,9 @@ import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { supabase } from '@/integrations/supabase/client';
 
+import { socialCall } from './social';
+import { frenchRegions } from './regions';
+
 const functionName = 'mybike-discussion-push';
 class PushSessionError extends Error {}
 class PushSubscriptionExpired extends Error {}
@@ -134,6 +137,64 @@ export function DiscussionPush({ room, onEnabled }: { room: string; onEnabled?: 
     {config?.enabled ? <Bell /> : <BellOff />}{onEnabled && "Activer les notifications"}
   </Button>;
 }
+export function NotificationTestButton({ region }: { region: unknown }) {
+  const [busy, setBusy] = useState(false);
+
+  async function sendTest() {
+    setBusy(true);
+    try {
+      if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+        throw new Error('Sur iPhone, ouvre MYbike depuis son icône sur l’écran d’accueil.');
+      }
+      const registration = await navigator.serviceWorker.getRegistration('/');
+      const subscription = await registration?.pushManager.getSubscription();
+      const inactive = 'Active les alertes dans Discussions sur cet appareil, puis relance le test.';
+      if (Notification.permission !== 'granted' || !subscription) throw new Error(inactive);
+
+      const endpoint = subscription.endpoint;
+      const isEnabled = async (room: string) => {
+        const status = await pushAction<{ enabled: boolean }>(room, 'status', { endpoint });
+        return status.enabled;
+      };
+
+      let target = await isEnabled('general') ? 'general' : undefined;
+      if (!target && typeof region === 'string' && frenchRegions.includes(region) && await isEnabled('region:' + region)) {
+        target = 'region:' + region;
+      }
+      if (!target) {
+        const rooms = await socialCall('mybike_rooms_list', {});
+        for (const { id } of rooms) {
+          const room = 'room:' + id;
+          if (await isEnabled(room)) {
+            target = room;
+            break;
+          }
+        }
+      }
+      if (!target) throw new Error(inactive);
+
+      try {
+        await pushAction(target, 'test', { endpoint });
+      } catch (error) {
+        if (error instanceof PushSubscriptionExpired) {
+          await subscription.unsubscribe().catch(() => false);
+          throw new Error('L’abonnement a expiré. Réactive les alertes dans Discussions et relance le test.');
+        }
+        throw error;
+      }
+      toast.success('Notification de test envoyée. Regarde le centre de notifications de cet appareil.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Le test a échoué.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <Button type="button" variant="outline" disabled={busy} onClick={() => void sendTest()}>
+    <Bell /> {busy ? 'Envoi en cours…' : 'Envoyer une notification de test'}
+  </Button>;
+}
+
 export function AllDiscussionAlerts({ rooms }: { rooms: string[] }) {
   const [busy, setBusy] = useState(false);
 
