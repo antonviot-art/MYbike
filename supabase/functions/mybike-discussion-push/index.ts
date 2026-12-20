@@ -81,6 +81,31 @@ Deno.serve(async request => {
       }
       return reply({ ok: true });
     }
+    if (body.action === 'test') {
+      if (!endpointIsSupported(body.endpoint)) return reply({ error: 'unsupported-endpoint' }, 400);
+      const cutoff = new Date(Date.now() - 60000).toISOString();
+      const { data: target, error } = await admin.from('mybike_push_subscriptions')
+        .update({ last_test_at: new Date().toISOString() })
+        .eq('user_id', user.id).eq('room', room).eq('endpoint', body.endpoint)
+        .or('last_test_at.is.null,last_test_at.lt.' + cutoff).select('endpoint,p256dh,auth').maybeSingle();
+      if (error) throw error;
+      if (!target) return reply({ error: 'test-cooldown-or-disabled' }, 429);
+      const pair = await keys();
+      try {
+        await webpush.sendNotification(
+          { endpoint: target.endpoint, keys: { p256dh: target.p256dh, auth: target.auth } },
+          JSON.stringify({ type: 'test', tag: 'mybike-test' }),
+          { TTL: 120, timeout: 5000, vapidDetails: { subject: site, publicKey: pair.public_key, privateKey: pair.private_key } },
+        );
+      } catch (error) {
+        if (error?.statusCode === 404 || error?.statusCode === 410) {
+          await admin.from('mybike_push_subscriptions').delete().eq('user_id', user.id).eq('endpoint', target.endpoint);
+          return reply({ error: 'subscription-expired' }, 410);
+        }
+        throw error;
+      }
+      return reply({ ok: true });
+    }
     if (body.action !== 'message' || !uuid.test(String(body.id))) return reply({ error: 'input' }, 400);
     const { data: record, error: recordError } = await admin.from('group_records').select('author_id,kind,payload,created_at').eq('id', body.id).maybeSingle();
     if (recordError) throw recordError;

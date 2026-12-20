@@ -1,4 +1,4 @@
-const cacheName = 'mybike-startup-v7';
+const cacheName = 'mybike-startup-v8';
 const fallbackPath = '/mybike-startup.html';
 const routes = new Set(['/', '/discussion', '/vehicules', '/map', '/parcours', '/rasso', '/medias']);
 
@@ -48,8 +48,8 @@ self.addEventListener('push', event => {
   let payload = {};
   try { payload = event.data?.json() ?? {}; } catch { /* Use the generic message. */ }
   event.waitUntil(self.registration.showNotification('MYbike', {
-    body: 'Nouveau message dans Discussion',
-    tag: typeof payload.tag === 'string' ? payload.tag : 'mybike-discussion',
+    body: payload?.type === 'test' ? 'Les notifications MYbike fonctionnent sur cet appareil.' : 'Nouveau message dans Discussion',
+    tag: typeof payload?.tag === 'string' ? payload.tag : 'mybike-discussion',
     icon: '/favicon.ico',
   }));
 });

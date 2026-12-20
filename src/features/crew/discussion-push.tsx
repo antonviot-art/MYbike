@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react';
 import { Bell, BellOff } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { supabase } from '@/integrations/supabase/client';
 
 const functionName = 'mybike-discussion-push';
 class PushSessionError extends Error {}
+class PushSubscriptionExpired extends Error {}
 
 export async function publishMessageNotification(room: string, id: string) {
   await pushAction(room, 'message', { id });
@@ -26,6 +28,8 @@ async function pushAction<T>(room: string, action: string, details?: Record<stri
   }
   if (result.error || !result.data) {
     if (result.error?.context?.status === 401) throw new PushSessionError('Ta session a expiré. Reconnecte-toi pour activer les notifications.');
+    if (result.error?.context?.status === 429) throw new Error('Attends une minute avant de relancer le test.');
+    if (result.error?.context?.status === 410) throw new PushSubscriptionExpired('L’abonnement a expiré. Réactive les notifications de cette discussion.');
     if (result.error?.context?.status === 403) throw new Error('Les alertes de cette discussion ne sont pas accessibles à ton compte.');
     throw new Error('Le service de notifications ne répond pas. Réessaie dans un instant.');
   }
@@ -92,6 +96,35 @@ export function DiscussionPush({ room, onEnabled }: { room: string; onEnabled?: 
     } finally { setBusy(false); }
   }
 
+  async function sendTest() {
+    setBusy(true);
+    try {
+      const registration = await navigator.serviceWorker.getRegistration('/');
+      const subscription = await registration?.pushManager.getSubscription();
+      if (!subscription) throw new Error('Active les notifications sur cet appareil.');
+      await pushAction(room, 'test', { endpoint: subscription.endpoint });
+      toast.success('Notification de test envoyée à cet appareil.');
+    } catch (error) {
+      if (error instanceof PushSubscriptionExpired) {
+        const registration = await navigator.serviceWorker.getRegistration('/').catch(() => undefined);
+        const expired = await registration?.pushManager.getSubscription().catch(() => null);
+        await expired?.unsubscribe().catch(() => false);
+        setConfig(previous => previous && { ...previous, enabled: false });
+      }
+      toast.error(error instanceof Error ? error.message : 'Le test a échoué.');
+    } finally { setBusy(false); }
+  }
+
+  if (config?.enabled && !onEnabled) return <Popover>
+    <PopoverTrigger asChild>
+      <Button type="button" size="icon" variant="ghost" aria-label="Notifications actives pour cette discussion"><Bell /></Button>
+    </PopoverTrigger>
+    <PopoverContent align="end" className="grid gap-2">
+      <strong>Alertes de cette discussion</strong>
+      <Button size="sm" disabled={busy} onClick={() => void sendTest()}>Envoyer une notification de test</Button>
+      <Button size="sm" variant="ghost" disabled={busy} onClick={() => void toggle()}>Désactiver les alertes</Button>
+    </PopoverContent>
+  </Popover>;
   return <Button type="button" size={onEnabled ? "sm" : "icon"} variant={onEnabled ? "default" : "ghost"} aria-pressed={config?.enabled ?? false}
     aria-label={config?.enabled ? 'Couper les notifications de cette discussion' : 'Activer les notifications de cette discussion'}
     disabled={busy || supported === undefined} onClick={() => {

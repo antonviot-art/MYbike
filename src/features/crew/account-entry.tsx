@@ -4,9 +4,10 @@ import { Button } from '@/components/ui/button';
 import { supabase } from '@/integrations/supabase/client';
 import { frenchRegions } from './regions';
 
-export function AccountEntry({ preferSignIn = false }: { preferSignIn?: boolean }) {
-  const [register, setRegister] = useState(!preferSignIn);
+export function AccountEntry() {
+  const [register, setRegister] = useState(false);
   const [notice, setNotice] = useState('');
+  const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -70,12 +71,12 @@ export function AccountEntry({ preferSignIn = false }: { preferSignIn?: boolean 
   }
 
   async function resetPassword() {
-    const email = window.prompt('Votre adresse e-mail')?.trim();
-    if (!email) return;
+    const address = email.trim();
+    if (!address) { setError('Renseigne ton adresse e-mail ci-dessus.'); return; }
     setError('');
     setNotice('');
     try {
-      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      const { error } = await supabase.auth.resetPasswordForEmail(address, {
         redirectTo: new URL('/reset-password', window.location.origin).href,
       });
       if (error) throw error;
@@ -104,7 +105,7 @@ export function AccountEntry({ preferSignIn = false }: { preferSignIn?: boolean 
               </label>
               <label className="grid gap-2 text-sm">Ville ou département (facultatif)<input name="locality" maxLength={100} /></label>
             </>}
-            <label className="grid gap-2 text-sm">Adresse e-mail<input name="email" type="email" required autoComplete="email" /></label>
+            <label className="grid gap-2 text-sm">Adresse e-mail<input name="email" type="email" required autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} /></label>
             <label className="grid gap-2 text-sm">Mot de passe<input name="password" type="password" required minLength={register ? 8 : undefined} autoComplete={register ? 'new-password' : 'current-password'} /></label>
             {error && <p role="alert" className="text-primary text-sm">{error}</p>}
             {notice && <p role="status" className="text-sm">{notice}</p>}

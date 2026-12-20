@@ -1,0 +1,1 @@
+alter table public.mybike_push_subscriptions add column last_test_at timestamptz;
