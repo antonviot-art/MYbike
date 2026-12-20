@@ -87,6 +87,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
+      { name: "apple-mobile-web-app-capable", content: "yes" },
       { title: "MYbike — Moto & Quad" },
       { name: "description", content: "Le point de rendez-vous de vos sorties moto et quad." },
       { name: "author", content: "Lovable" },

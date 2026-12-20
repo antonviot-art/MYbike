@@ -134,6 +134,60 @@ export function DiscussionPush({ room, onEnabled }: { room: string; onEnabled?: 
     {config?.enabled ? <Bell /> : <BellOff />}{onEnabled && "Activer les notifications"}
   </Button>;
 }
+export function AllDiscussionAlerts({ rooms }: { rooms: string[] }) {
+  const [busy, setBusy] = useState(false);
+
+  async function change(enabled: boolean) {
+    if (busy) return;
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+      toast.info('Sur iPhone, ouvre MYbike depuis son icône sur l’écran d’accueil.');
+      return;
+    }
+    setBusy(true);
+    try {
+      if (enabled && await Notification.requestPermission() !== 'granted') {
+        toast.info('Autorise les notifications dans les réglages du téléphone.');
+        return;
+      }
+      const registration = await navigator.serviceWorker.getRegistration('/');
+      if (!registration?.active) throw new Error('Rouvre MYbike pour terminer son installation.');
+      let subscription = await registration.pushManager.getSubscription();
+      if (enabled && !subscription) {
+        const settings = await pushAction<{ publicKey: string }>('general', 'status');
+        subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true, applicationServerKey: applicationKey(settings.publicKey),
+        });
+      }
+      if (!subscription) {
+        toast.info('Les alertes sont déjà coupées sur cet appareil.');
+        return;
+      }
+      const details = { endpoint: subscription.endpoint, ...subscription.toJSON().keys };
+      let updated = 0;
+      for (const room of rooms) {
+        try {
+          await pushAction(room, enabled ? 'subscribe' : 'unsubscribe', details);
+          updated++;
+        } catch { /* Continue with the remaining discussions. */ }
+      }
+      if (updated === rooms.length) toast.success(enabled ? 'Alertes activées pour toutes tes discussions actuelles.' : 'Alertes coupées pour toutes tes discussions actuelles.');
+      else toast.error(updated + '/' + rooms.length + ' discussions mises à jour. Réessaie dans un instant.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Impossible de modifier les alertes.');
+    } finally { setBusy(false); }
+  }
+
+  return <Popover>
+    <PopoverTrigger asChild><Button variant="outline" className="glass-panel" size="icon" aria-label="Alertes de toutes les discussions"><Bell /></Button></PopoverTrigger>
+    <PopoverContent align="end" className="grid gap-2">
+      <strong>Alertes de discussion</strong>
+      <p className="text-sm text-muted-foreground">Pour toutes tes discussions actuelles, sur cet appareil.</p>
+      <Button size="sm" disabled={busy} onClick={() => void change(true)}>Tout activer</Button>
+      <Button size="sm" variant="ghost" disabled={busy} onClick={() => void change(false)}>Tout couper</Button>
+    </PopoverContent>
+  </Popover>;
+}
+
 export function NotificationWelcome({ userId }: { userId: string }) {
   const key = 'mybike:notification-welcome:' + userId;
   const [visible, setVisible] = useState(false);

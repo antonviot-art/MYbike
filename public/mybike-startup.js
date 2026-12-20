@@ -1,4 +1,4 @@
-const cacheName = 'mybike-startup-v9';
+const cacheName = 'mybike-startup-v10';
 const fallbackPath = '/mybike-startup.html';
 const routes = new Set(['/', '/discussion', '/vehicules', '/map', '/parcours', '/rasso', '/medias']);
 

@@ -1,5 +1,6 @@
-﻿import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { CloudRain, CloudSun, Droplets, LocateFixed, MapPin, Wind } from 'lucide-react';
+import { Link } from '@tanstack/react-router';
 import { Button } from '@/components/ui/button';
 
 type WeatherReading = {
@@ -81,8 +82,12 @@ export function Weather({ demo }: { demo: boolean }) {
 
   return (
     <div className="grid gap-3">
-      {reading && <p className="ride-outlook"><CloudSun size={22} aria-hidden="true" /> {rideOutlook(reading)}</p>}
-      <section className="weather-card" aria-labelledby="weather-title">
+      {reading && <p className="ride-outlook glass-panel"><CloudSun size={22} aria-hidden="true" /> {rideOutlook(reading)}</p>}
+      {reading && reading.current.weather_code <= 3 && reading.current.precipitation === 0 &&
+        reading.current.temperature_2m >= 12 && reading.current.temperature_2m < 28 &&
+        reading.current.wind_speed_10m < 35 && (reading.daily.precipitation_probability_max[0] ?? 100) < 30 &&
+        <Link to="/discussion" className="text-sm font-medium underline">Partant pour rouler ? Propose une sortie dans Discussion.</Link>}
+      <section className="weather-card glass-panel" aria-labelledby="weather-title">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 id="weather-title" className="text-xl font-semibold">Météo du jour</h2>

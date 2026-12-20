@@ -2,6 +2,8 @@ name: Disponibilité MYbike
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '3,13,23,33,43,53 6-18 * * *'
 
 permissions: {}
 
@@ -17,5 +19,9 @@ jobs:
       - name: Vérifier Render
         run: |
           set -o pipefail
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            local_time=$(TZ=Europe/Paris date +%H%M)
+            if (( 10#$local_time < 830 || 10#$local_time >= 1900 )); then exit 0; fi
+          fi
           curl --fail --silent --show-error --max-time 80 https://mybikee.onrender.com/mybike-startup.html |
             grep 'id="mybike-startup-screen"' > /dev/null

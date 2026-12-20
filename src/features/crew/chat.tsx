@@ -1,4 +1,4 @@
-import { DiscussionPush, publishMessageNotification } from './discussion-push';
+import { AllDiscussionAlerts, DiscussionPush, publishMessageNotification } from './discussion-push';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ArrowLeft, BarChart3, Camera, Copy, Download, ImagePlus, MapPin, MessageSquare, Mic, Plus, Send, Square, UserPlus, UsersRound } from 'lucide-react';
 import { toast } from 'sonner';
@@ -192,6 +192,7 @@ export function ChatPage({ invite }: { invite?: string | undefined }) {
     <CrewShell tab="Discussion" immersive={Boolean(current)}>
       {current ? <Conversation key={current.id} room={current} onBack={() => setSelected('')} onPhoto={() => setMenu('photo')} /> : (
         <div className="grid max-w-2xl gap-4">
+          {userId && shared?.userId === userId && <AllDiscussionAlerts rooms={rooms.map(room => room.id)} />}
           <Button size="sm" variant="outline" className="justify-self-start rounded-full" onClick={() => setMenu('group')}>
             <UsersRound /> Groupe
           </Button>

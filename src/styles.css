@@ -485,3 +485,5 @@ input:focus, textarea:focus { outline: 1px solid var(--primary); }
     backdrop-filter: none;
   }
 }
+/* Avoid accidental double-tap zoom outside the interactive map. */
+.home-layout, .app-nav, .app-header-actions, .mybike-boot { touch-action: manipulation; }
