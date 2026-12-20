@@ -51,16 +51,16 @@ function SurfaceBar({ surface }: { surface: SurfaceDistance }) {
   </div>;
 }
 
-export function MapPage({ loop = false, circuitId }: { loop?: boolean; circuitId?: string | undefined }) {
+export function MapPage({ loop = false, circuitId, plan = false }: { loop?: boolean; circuitId?: string | undefined; plan?: boolean }) {
   const { records, add, remove, upload, user, sharing, setSharing, positionClock, locationStatus, aerial, setAerial } = useCrew();
-  const [view, setView] = useState<'locate' | 'route'>(loop || circuitId ? 'route' : 'locate');
+  const [view, setView] = useState<'locate' | 'route'>(loop || circuitId || plan ? 'route' : 'locate');
   const locating = view === 'locate';
   const [focus, setFocus] = useState(0);
   const devicePosition = useInitialPosition();
   const [points, setPoints] = useState<Point[]>([]);
   const [mode, setMode] = useState<'draw' | 'mark' | 'route-start' | 'route-end' | 'route-via'>();
   const [pin, setPin] = useState<Point>();
-  const [routeOpen, setRouteOpen] = useState(Boolean(loop || circuitId));
+  const [routeOpen, setRouteOpen] = useState(Boolean(loop || circuitId || plan));
   const [loopMinutes, setLoopMinutes] = useState('');
   const [loopKm, setLoopKm] = useState('');
   const [loopDirection, setLoopDirection] = useState('auto');

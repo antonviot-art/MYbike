@@ -230,12 +230,12 @@ function TrackCard({ record, authors }: { record: CrewRecord; authors: boolean }
   </article>;
 }
 
-export function RidesPage() {
+export function RidesPage({ startRecording = false }: { startRecording?: boolean }) {
   const { user } = useCrew();
-  return <CrewShell tab="Parcours"><RideRecorder key={user?.id ?? 'demo'} /></CrewShell>;
+  return <CrewShell tab="Parcours"><RideRecorder key={user?.id ?? 'demo'} startRecording={startRecording} /></CrewShell>;
 }
 
-function RideRecorder() {
+function RideRecorder({ startRecording }: { startRecording: boolean }) {
   const { user, name, records, add, positionClock, sharing, setSharing, favoriteRides } = useCrew();
   const loopDraft = useRef<{ started: number; lastFix: number; points: TrackPoint[]; away: boolean } | undefined>(undefined);
   const [tracingLoop, setTracingLoop] = useState(false);
@@ -276,7 +276,7 @@ function RideRecorder() {
   const [instrument, setInstrument] = useState<'speed' | 'telemetry'>('speed');
   const [mapSide, setMapSide] = useState<'before' | 'after' | 'hidden'>('after');
   const [addingStop, setAddingStop] = useState(false);
-  const [tab, setTab] = useState<'mine' | 'explore' | 'saved' | 'record' | 'loop'>('mine');
+  const [tab, setTab] = useState<'mine' | 'explore' | 'saved' | 'record' | 'loop'>(startRecording ? 'record' : 'mine');
   const [importingGpx, setImportingGpx] = useState(false);
   const browseMode = tab === 'mine' || tab === 'explore' || tab === 'saved';
   const [terrain, setTerrain] = useState('');

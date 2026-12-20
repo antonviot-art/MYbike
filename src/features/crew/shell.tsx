@@ -122,7 +122,7 @@ export function CrewShell({ tab, immersive = false, children }: { tab: string; i
             <span className="brand-mark"><Flag size={23} aria-hidden="true" /></span>
             <span className="brand">MY<span className="text-primary">bike</span></span>
           </Link>
-          <div className="flex items-center gap-1 sm:gap-3">
+          <div className="app-header-actions">
             {user && <>
               <Friends key={user.id} />
               <AppNotifications />
@@ -134,7 +134,7 @@ export function CrewShell({ tab, immersive = false, children }: { tab: string; i
           </div>
         </div>
       </header>}
-      <main className={immersive ? 'app-conversation-main' : tab === 'Plan' ? 'app-map-main' : 'app-width app-main pt-8 sm:pt-10'}>
+      <main className={immersive ? 'app-conversation-main' : tab === 'Plan' ? 'app-map-main' : 'app-width app-main'}>
         {!immersive && tab !== 'Accueil' && tab !== 'Plan' && <h1 className="page-title mb-6">{tab}</h1>}
         {!immersive && loading && tab !== 'Plan' && <p role="status" className="mb-3 text-sm text-muted-foreground">Synchronisation…</p>}
         {immersive ? children : <div className="page-enter">{children}</div>}
