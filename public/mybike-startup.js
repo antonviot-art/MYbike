@@ -1,4 +1,52 @@
-const cacheName = 'mybike-startup-v10';
+const cacheName = 'mybike-startup-v11';
+const homeSnapshot = '/__mybike_cached_home';
+let preparingHome;
+
+function startupAssets(source) {
+  return [...new Set([...source.matchAll(/["'](?:\/assets\/|\.\/|assets\/)([\w.-]+-[\w-]+\.(?:js|css))["']/g)]
+    .map(match => '/assets/' + match[1]))];
+}
+
+async function prepareHome() {
+  const cache = await caches.open(cacheName);
+  const document = await fetch('/', { cache: 'no-store', credentials: 'omit' });
+  if (!document.ok) return;
+  const html = await document.clone().text();
+  if (!html.includes('mybike-boot-mark')) return;
+  const entries = startupAssets(html);
+  if (!entries.length) return;
+  const previous = await cache.match(homeSnapshot);
+  if (previous?.headers.get('X-MYbike-Assets') === entries.join(',')) return;
+
+  const seen = new Set(entries);
+  let pending = entries;
+  while (pending.length) {
+    const fetched = await Promise.all(pending.map(async path => {
+      const response = await cache.match(path) ?? await fetch(path);
+      if (!response.ok) throw new Error('Startup asset unavailable');
+      const dependencies = path.endsWith('.js') ? startupAssets(await response.clone().text()) : [];
+      await cache.put(path, response);
+      return dependencies;
+    }));
+    pending = [...new Set(fetched.flat())].filter(path => !seen.has(path));
+    for (const path of pending) seen.add(path);
+    if (seen.size > 100) return;
+  }
+  await cache.put(homeSnapshot, new Response(document.body, {
+    headers: { 'Content-Type': 'text/html; charset=utf-8', 'X-MYbike-Assets': entries.join(',') },
+  }));
+  const obsolete = (await cache.keys()).filter(request => {
+    const path = new URL(request.url).pathname;
+    return path.startsWith('/assets/') && !seen.has(path);
+  });
+  await Promise.all(obsolete.map(request => cache.delete(request)));
+}
+
+self.addEventListener('message', event => {
+  if (event.data?.type !== 'prepare-home') return;
+  preparingHome ??= prepareHome().catch(() => {}).finally(() => { preparingHome = undefined; });
+  event.waitUntil(preparingHome);
+});
 const fallbackPath = '/mybike-startup.html';
 const routes = new Set(['/', '/discussion', '/vehicules', '/map', '/parcours', '/rasso', '/medias']);
 
@@ -23,6 +71,12 @@ self.addEventListener('activate', event => {
 
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
+  if (url.origin === self.location.origin && event.request.method === 'GET' &&
+      (event.request.destination === 'script' || event.request.destination === 'style') &&
+      /^\/assets\/[\w.-]+\.(?:js|css)$/.test(url.pathname)) {
+    event.respondWith(caches.match(url.pathname, { cacheName }).then(response => response ?? fetch(event.request)));
+    return;
+  }
   if (event.request.mode !== 'navigate' || event.request.method !== 'GET' ||
       url.origin !== self.location.origin || !(routes.has(url.pathname) || /^\/(?:pilotes|vehicules|parcours)\/[^/]+$/.test(url.pathname))) return;
 
@@ -35,6 +89,12 @@ self.addEventListener('fetch', event => {
     clearTimeout(deadline);
     if (response && ![502, 503, 504].includes(response.status)) return response;
 
+    if (url.pathname === '/' && (!url.search || url.searchParams.has('_mybike_open'))) {
+      const snapshot = await caches.match(homeSnapshot, { cacheName });
+      if (snapshot) return new Response(snapshot.body, {
+        headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+      });
+    }
     const startup = await caches.match(fallbackPath, { cacheName });
     if (startup) return new Response(startup.body, {
       headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },

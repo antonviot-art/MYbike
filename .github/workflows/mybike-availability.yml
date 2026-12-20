@@ -23,5 +23,5 @@ jobs:
             local_time=$(TZ=Europe/Paris date +%H%M)
             if (( 10#$local_time < 830 || 10#$local_time >= 1900 )); then exit 0; fi
           fi
-          curl --fail --silent --show-error --max-time 80 https://mybikee.onrender.com/mybike-startup.html |
-            grep 'id="mybike-startup-screen"' > /dev/null
+          curl --fail --silent --show-error --retry 2 --retry-max-time 75 --max-time 25 -I https://mybikee.onrender.com/__mybike_ready |
+            grep -i '^x-mybike-ready: 1' > /dev/null

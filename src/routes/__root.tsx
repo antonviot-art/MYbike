@@ -10,7 +10,7 @@ import {
   Scripts,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
@@ -98,7 +98,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { name: "twitter:site", content: "@Lovable" },
     ],
     links: [
-      { rel: "stylesheet", href: "https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:ital,wght@0,500;0,600;0,700;0,800;1,700;1,800&display=swap" },
+
       {
         rel: "stylesheet",
         href: appCss,
@@ -137,13 +137,23 @@ function RootComponent() {
   const { queryClient } = Route.useRouteContext();
 
   useEffect(() => {
+    if (!document.getElementById("mybike-web-fonts")) {
+      const fonts = document.createElement("link");
+      fonts.id = "mybike-web-fonts";
+      fonts.rel = "stylesheet";
+      fonts.href = "https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:ital,wght@0,500;0,600;0,700;0,800;1,700;1,800&display=swap";
+      document.head.append(fonts);
+    }
     if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
     const url = new URL(window.location.href);
     if (url.searchParams.get("_mybike_open") === "1") {
       url.searchParams.delete("_mybike_open");
       window.history.replaceState(window.history.state, "", url.href);
     }
-    void navigator.serviceWorker.register("/mybike-startup.js").catch(() => {});
+    void navigator.serviceWorker.register("/mybike-startup.js").then(async () => {
+      const registration = await navigator.serviceWorker.ready;
+      registration.active?.postMessage({ type: "prepare-home" });
+    }).catch(() => {});
   }, []);
 
   return (
@@ -158,13 +168,22 @@ function RootComponent() {
 function AccountGate() {
   const { user, authReady } = useCrew();
   const pathname = useRouterState({ select: state => state.location.pathname });
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (authReady) return;
+    const timeout = window.setTimeout(() => setSlow(true), 8000);
+    return () => window.clearTimeout(timeout);
+  }, [authReady]);
   if (pathname === '/reset-password') return <Outlet />;
   if (!authReady) return (
     <main className="mybike-boot">
       <div role="status">
         <span className="mybike-boot-mark" aria-hidden="true">MY</span>
         <strong>MYbike</strong>
-        <p>V&eacute;rification de ta connexion&hellip;</p>
+                <p>{slow ? 'La connexion prend plus de temps que prévu.' : 'Vérification de ta connexion…'}</p>
+        {slow && <button type="button" className="mt-4 rounded-lg border px-4 py-2" onClick={() => window.location.reload()}>
+          Relancer la connexion
+        </button>}
       </div>
     </main>
   );
