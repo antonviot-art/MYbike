@@ -116,6 +116,13 @@ function RootShell({ children }: { children: ReactNode }) {
     <html lang="fr">
       <head>
         <HeadContent />
+        <style>{`
+          .mybike-boot { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 24px; background: #121218; color: #f5f5f6; text-align: center; font: 16px system-ui, sans-serif; }
+          .mybike-boot-mark { display: grid; place-items: center; width: 64px; height: 64px; margin: 0 auto 18px; border-radius: 20px; background: #d6382c; font-weight: 850; animation: mybike-boot-turn 2.2s ease-in-out infinite; }
+          .mybike-boot p { margin: 8px 0 0; color: #c1c1cc; }
+          @keyframes mybike-boot-turn { 0%, 24% { transform: rotate(-8deg); } 74%, 100% { transform: rotate(352deg); } }
+          @media (prefers-reduced-motion: reduce) { .mybike-boot-mark { animation: none; } }
+        `}</style>
       </head>
       <body>
         {children}
@@ -151,7 +158,15 @@ function AccountGate() {
   const { user, authReady } = useCrew();
   const pathname = useRouterState({ select: state => state.location.pathname });
   if (pathname === '/reset-password') return <Outlet />;
-  if (!authReady) return <main className="grid min-h-screen place-items-center p-6"><p role="status">Vérification de ta connexion…</p></main>;
+  if (!authReady) return (
+    <main className="mybike-boot">
+      <div role="status">
+        <span className="mybike-boot-mark" aria-hidden="true">MY</span>
+        <strong>MYbike</strong>
+        <p>V&eacute;rification de ta connexion&hellip;</p>
+      </div>
+    </main>
+  );
   if (!user || user.is_anonymous) return <AccountEntry />;
   return <><Outlet /><WelcomeTutorial key={user.id} /><NotificationWelcome key={user.id} userId={user.id} /></>;
 }

@@ -1,4 +1,4 @@
-const cacheName = 'mybike-startup-v8';
+const cacheName = 'mybike-startup-v9';
 const fallbackPath = '/mybike-startup.html';
 const routes = new Set(['/', '/discussion', '/vehicules', '/map', '/parcours', '/rasso', '/medias']);
 
@@ -24,13 +24,13 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (event.request.mode !== 'navigate' || event.request.method !== 'GET' ||
-      url.origin !== self.location.origin || url.search || !(routes.has(url.pathname) || /^\/(?:pilotes|vehicules|parcours)\/[^/]+$/.test(url.pathname))) return;
+      url.origin !== self.location.origin || !(routes.has(url.pathname) || /^\/(?:pilotes|vehicules|parcours)\/[^/]+$/.test(url.pathname))) return;
 
   const network = fetch(event.request).catch(() => null);
   event.waitUntil(network.then(() => {}));
   event.respondWith((async () => {
     let deadline;
-    const timeout = new Promise(resolve => { deadline = setTimeout(() => resolve(null), 950); });
+    const timeout = new Promise(resolve => { deadline = setTimeout(() => resolve(null), url.searchParams.has('_mybike_open') ? 5000 : 650); });
     const response = await Promise.race([network, timeout]);
     clearTimeout(deadline);
     if (response && ![502, 503, 504].includes(response.status)) return response;
