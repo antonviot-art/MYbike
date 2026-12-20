@@ -1,4 +1,4 @@
-const cacheName = 'mybike-startup-v11';
+const cacheName = 'mybike-startup-v12';
 const homeSnapshot = '/__mybike_cached_home';
 let preparingHome;
 
@@ -107,17 +107,21 @@ self.addEventListener('fetch', event => {
 self.addEventListener('push', event => {
   let payload = {};
   try { payload = event.data?.json() ?? {}; } catch { /* Use the generic message. */ }
-  event.waitUntil(self.registration.showNotification('MYbike', {
-    body: payload?.type === 'test' ? 'Les notifications MYbike fonctionnent sur cet appareil.' : 'Nouveau message dans Discussion',
+  const isWeather = payload?.type === 'weather' && typeof payload.body === 'string';
+  const isTest = payload?.type === 'test';
+  const title = isWeather ? 'Conseil météo' : isTest ? 'Test des notifications' : 'Nouveau message';
+  event.waitUntil(self.registration.showNotification(title, {
+    body: isWeather ? payload.body : isTest ? 'Les notifications fonctionnent sur cet appareil.' : 'Un message t’attend dans Discussion',
     tag: typeof payload?.tag === 'string' ? payload.tag : 'mybike-discussion',
-    icon: '/favicon.ico',
+    icon: '/mybike-icon-192.png',
+    data: { path: isWeather || isTest ? '/' : '/discussion' },
   }));
 });
 
 self.addEventListener('notificationclick', event => {
   event.notification.close();
   event.waitUntil((async () => {
-    const target = new URL('/discussion', self.location.origin).href;
+    const target = new URL(event.notification.data?.path === '/' ? '/' : '/discussion', self.location.origin).href;
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const discussion = windows.find(client => client.url === target);
     if (discussion) await discussion.focus();

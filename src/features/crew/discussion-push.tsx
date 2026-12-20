@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Bell, BellOff } from 'lucide-react';
+import { Bell, BellOff, CloudSun } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -137,6 +137,63 @@ export function DiscussionPush({ room, onEnabled }: { room: string; onEnabled?: 
     {config?.enabled ? <Bell /> : <BellOff />}{onEnabled && "Activer les notifications"}
   </Button>;
 }
+export function WeatherAlerts() {
+  const [enabled, setEnabled] = useState<boolean>();
+  const [busy, setBusy] = useState(false);
+  const supported = typeof window !== 'undefined' && 'serviceWorker' in navigator &&
+    'PushManager' in window && 'Notification' in window;
+
+  useEffect(() => {
+    if (!supported) return;
+    let active = true;
+    void navigator.serviceWorker.getRegistration('/').then(async registration => {
+      const subscription = await registration?.pushManager.getSubscription();
+      return subscription
+        ? (await pushAction<{ enabled: boolean }>('general', 'weather-status', { endpoint: subscription.endpoint })).enabled
+        : false;
+    }).then(value => { if (active) setEnabled(value); }).catch(() => {});
+    return () => { active = false; };
+  }, [supported]);
+
+  async function toggle() {
+    setBusy(true);
+    try {
+      if (!supported) throw new Error('Ouvre MYbike depuis son icône sur l’écran d’accueil.');
+      if (!enabled && await Notification.requestPermission() !== 'granted') throw new Error('Autorise les notifications sur cet appareil.');
+      const registration = await navigator.serviceWorker.getRegistration('/');
+      if (!registration?.active) throw new Error('Rouvre MYbike pour terminer son installation.');
+      let subscription = await registration.pushManager.getSubscription();
+      const settings = await pushAction<{ enabled: boolean; publicKey: string }>('general', 'weather-status', { endpoint: subscription?.endpoint });
+      if (settings.enabled && subscription) {
+        await pushAction('general', 'weather-unsubscribe', { endpoint: subscription.endpoint });
+        setEnabled(false);
+        toast.success('Conseils météo désactivés.');
+        return;
+      }
+      if (!navigator.geolocation) throw new Error('La localisation est indisponible sur cet appareil.');
+      const { coords } = await new Promise<GeolocationPosition>((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 10000, maximumAge: 300000 });
+      }).catch(() => { throw new Error('Autorise la localisation pour choisir ta zone météo.'); });
+      subscription ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: applicationKey(settings.publicKey) });
+      await pushAction('general', 'weather-subscribe', {
+        endpoint: subscription.endpoint, ...subscription.toJSON().keys,
+        latitude: Math.round(coords.latitude * 10) / 10, longitude: Math.round(coords.longitude * 10) / 10,
+      });
+      setEnabled(true);
+      toast.success('Conseils météo activés sur cet appareil.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Impossible de modifier les conseils météo.');
+    } finally { setBusy(false); }
+  }
+
+  return <div className="grid gap-1">
+    <Button type="button" variant="outline" aria-pressed={enabled ?? false} disabled={busy} onClick={() => void toggle()}>
+      <CloudSun /> {busy ? 'Mise à jour…' : enabled ? 'Couper les conseils météo' : 'Activer les conseils météo'}
+    </Button>
+    <p className="text-xs text-muted-foreground">Au plus un rappel le matin. MYbike utilise une zone approximative autour de ta position au moment de l&rsquo;activation.</p>
+  </div>;
+}
+
 export function NotificationTestButton({ region }: { region: unknown }) {
   const [busy, setBusy] = useState(false);
 

@@ -1,6 +1,6 @@
 import { AllDiscussionAlerts, DiscussionPush, publishMessageNotification } from './discussion-push';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { ArrowLeft, BarChart3, Camera, Copy, Download, ImagePlus, MapPin, MessageSquare, Mic, Plus, Send, Square, UserPlus, UsersRound } from 'lucide-react';
+import { ArrowLeft, BarChart3, Camera, Copy, Download, ImagePlus, MapPin, MessageSquare, Mic, Pin, PinOff, Plus, Send, Square, UserPlus, UsersRound } from 'lucide-react';
 import { toast } from 'sonner';
 import { Link } from '@tanstack/react-router';
 import { Button } from '@/components/ui/button';
@@ -14,7 +14,7 @@ import { croppedAvatar } from './photo-crop';
 
 type Room = { id: string; label: string; code?: string; photo?: string };
 
-function RoomAvatar({ room }: { room: Room }) {
+function RoomAvatar({ room, large = false }: { room: Room; large?: boolean }) {
   const [image, setImage] = useState<{ path: string; url: string }>();
   useEffect(() => {
     const path = room.photo;
@@ -24,7 +24,7 @@ function RoomAvatar({ room }: { room: Room }) {
     return () => { active = false; };
   }, [room.photo]);
   const Icon = room.id === 'general' ? MessageSquare : room.id.startsWith('region:') ? MapPin : UsersRound;
-  return <span className="relative grid size-10 shrink-0 place-items-center overflow-hidden rounded-full bg-card text-primary" aria-hidden="true">
+  return <span className={`relative grid ${large ? "size-14 sm:size-[72px]" : "size-10"} shrink-0 place-items-center overflow-hidden rounded-full bg-card text-primary`} aria-hidden="true">
     <Icon size={19} />
     {image && image.path === room.photo && <img className="absolute inset-0 size-full object-cover" src={image.url} alt="" onError={() => setImage(undefined)} />}
   </span>;
@@ -98,6 +98,25 @@ export function ChatPage({ invite }: { invite?: string | undefined }) {
     return photo ? { ...room, photo } : room;
   });
   const current = rooms.find(room => room.id === selected);
+  const pinKey = 'mybike:pinned-discussions:' + (userId ?? 'demo');
+  const [pins, setPins] = useState<{ key: string; ids: string[] }>();
+  const pinnedIds = pins?.key === pinKey ? pins.ids : [];
+  const pinnedRooms = pinnedIds.flatMap(id => rooms.filter(room => room.id === id));
+  useEffect(() => {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(pinKey) ?? '[]');
+      if (Array.isArray(saved)) setPins({ key: pinKey, ids: [...new Set(saved.filter((id): id is string => typeof id === 'string'))].slice(0, 6) });
+    } catch { /* Start with no pins. */ }
+  }, [pinKey]);
+
+  function togglePin(id: string) {
+    const next = pinnedIds.includes(id)
+      ? pinnedIds.filter(value => value !== id)
+      : [...pinnedRooms.map(room => room.id), id];
+    if (next.length > 6) { toast.info('Tu peux épingler six discussions.'); return; }
+    setPins({ key: pinKey, ids: next });
+    try { localStorage.setItem(pinKey, JSON.stringify(next)); } catch { /* Keep this selection for the current visit. */ }
+  }
 
   async function saveCover(roomId: string, photo: Blob) {
     const path = await upload(photo, 'jpg', roomId.startsWith('room:') ? 'rooms/' + roomId.slice(5) : undefined);
@@ -191,16 +210,34 @@ export function ChatPage({ invite }: { invite?: string | undefined }) {
   return (
     <CrewShell tab="Discussion" immersive={Boolean(current)}>
       {current ? <Conversation key={current.id} room={current} onBack={() => setSelected('')} onPhoto={() => setMenu('photo')} /> : (
-        <div className="grid max-w-2xl gap-4">
-          {userId && shared?.userId === userId && <AllDiscussionAlerts rooms={rooms.map(room => room.id)} />}
-          <Button size="sm" variant="outline" className="justify-self-start rounded-full" onClick={() => setMenu('group')}>
-            <UsersRound /> Groupe
-          </Button>
-          {rooms.map(room => (
-            <Button key={room.id} variant="outline" onClick={() => setSelected(room.id)} className="h-16 justify-start gap-3 px-3">
-              <RoomAvatar room={room} /><span className="truncate">{room.label}</span>
-            </Button>
-          ))}
+        <div className="mx-auto grid w-full max-w-2xl gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h1 className="page-title">Discussions</h1>
+            <div className="flex items-center gap-2">
+              {userId && shared?.userId === userId && <AllDiscussionAlerts rooms={rooms.map(room => room.id)} />}
+              <Button size="sm" variant="outline" className="glass-panel rounded-full" onClick={() => setMenu('group')}>
+                <UsersRound /> Groupe
+              </Button>
+            </div>
+          </div>
+          {pinnedRooms.length > 0 && <section aria-label="Discussions épinglées" className="grid grid-cols-3 gap-y-4 rounded-3xl glass-panel p-3 sm:grid-cols-6">
+            {pinnedRooms.map(room => <div key={room.id} className="relative min-w-0">
+              <button type="button" className="mx-auto flex w-full max-w-24 flex-col items-center gap-2 rounded-xl px-1 py-1 text-sm" onClick={() => setSelected(room.id)}>
+                <RoomAvatar room={room} large /><span className="w-full truncate text-center">{room.label}</span>
+              </button>
+              <Button size="icon" variant="ghost" className="absolute right-0 top-0 size-8 rounded-full bg-card" aria-label={'Désépingler ' + room.label} onClick={() => togglePin(room.id)}><PinOff /></Button>
+            </div>)}
+          </section>}
+          <div className="divide-y overflow-hidden rounded-3xl glass-panel">
+            {rooms.filter(room => !pinnedIds.includes(room.id)).map(room => (
+              <div key={room.id} className="flex items-center gap-1 px-2">
+                <Button variant="ghost" onClick={() => setSelected(room.id)} className="h-16 min-w-0 flex-1 justify-start gap-3 px-2 text-base">
+                  <RoomAvatar room={room} /><span className="truncate">{room.label}</span>
+                </Button>
+                <Button size="icon" variant="ghost" className="rounded-full" aria-label={'Épingler ' + room.label} onClick={() => togglePin(room.id)}><Pin /></Button>
+              </div>
+            ))}
+          </div>
         </div>
       )}
       <Dialog open={Boolean(menu && !(menu === 'join' && invite && !user))} onOpenChange={open => { if (!open && !busy) setMenu(undefined); }}>

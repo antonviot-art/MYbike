@@ -35,10 +35,89 @@ async function keys() {
   return data;
 }
 
+const weatherTable = 'mybike_weather_alerts';
+
+type HourlyWeather = { time: string[]; precipitation_probability: (number | null)[]; weather_code: (number | null)[] };
+
+async function weatherAdvice(latitude: number, longitude: number) {
+  const params = new URLSearchParams({
+    latitude: String(latitude), longitude: String(longitude), timezone: 'Europe/Paris',
+    forecast_days: '1', hourly: 'precipitation_probability,weather_code',
+  });
+  const result = await fetch('https://api.open-meteo.com/v1/forecast?' + params, { signal: AbortSignal.timeout(6000) });
+  if (!result.ok) return null;
+  const { hourly } = await result.json() as { hourly: HourlyWeather };
+  if (!Array.isArray(hourly?.time)) return null;
+  function windowIsDry(from: number, to: number) {
+    const slots = hourly.time.map((time, index) => ({ hour: Number(time.slice(11, 13)), index }))
+      .filter(({ hour }) => hour >= from && hour < to);
+    return slots.length === to - from && slots.every(({ index }) => {
+      const rain = hourly.precipitation_probability[index];
+      const code = hourly.weather_code[index];
+      return typeof rain === 'number' && rain < 35 && typeof code === 'number' && code <= 3;
+    });
+  }
+  if (windowIsDry(13, 17)) return 'Un créneau sec est prévu cet après-midi. Partant pour rouler ?';
+  if (windowIsDry(9, 12)) return 'La matinée semble plus favorable. Si tu veux rouler, profite du créneau du matin.';
+  return null;
+}
+
+async function sendWeatherReminders() {
+  const now = new Date();
+  const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Paris' }).format(now);
+  const hour = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Paris', hour: '2-digit', hourCycle: 'h23' }).format(now);
+  if (hour !== '08') return { sent: 0 };
+  const pair = await keys();
+  const forecasts = new Map<string, Promise<string | null>>();
+  let sent = 0;
+  let after = 0;
+  while (true) {
+    const { data: targets, error } = await admin.from(weatherTable)
+      .select('id,endpoint,p256dh,auth,latitude,longitude').gt('id', after).order('id').limit(50)
+      .or('last_sent_on.is.null,last_sent_on.lt.' + day);
+    if (error) throw error;
+    if (!targets.length) return { sent };
+    for (let offset = 0; offset < targets.length; offset += 10) {
+      await Promise.all(targets.slice(offset, offset + 10).map(async target => {
+        if (!endpointIsSupported(target.endpoint)) return;
+        const cell = target.latitude + ':' + target.longitude;
+        if (!forecasts.has(cell)) forecasts.set(cell, weatherAdvice(target.latitude, target.longitude).catch(() => null));
+        const body = await forecasts.get(cell);
+        if (!body) return;
+        const { data: claim, error } = await admin.from(weatherTable).update({ last_sent_on: day })
+          .eq('id', target.id).eq('latitude', target.latitude).eq('longitude', target.longitude)
+          .or('last_sent_on.is.null,last_sent_on.lt.' + day).select('id').maybeSingle();
+        if (error || !claim) return;
+        try {
+          await webpush.sendNotification(
+            { endpoint: target.endpoint, keys: { p256dh: target.p256dh, auth: target.auth } },
+            JSON.stringify({ type: 'weather', body }),
+            { TTL: 7200, timeout: 5000, vapidDetails: { subject: site, publicKey: pair.public_key, private_key: pair.private_key } },
+          );
+          sent++;
+        } catch (error) {
+          if (error?.statusCode === 404 || error?.statusCode === 410) {
+            await admin.from(weatherTable).delete().eq('id', target.id);
+          }
+        }
+      }));
+    }
+    after = targets.at(-1)!.id;
+  }
+}
+
 Deno.serve(async request => {
   const reply = (data: unknown, status = 200) => Response.json(data, { status, headers: cors });
   if (request.method === 'OPTIONS') return new Response(null, { headers: cors });
   if (request.method !== 'POST') return reply({ error: 'method' }, 405);
+  const scheduleToken = request.headers.get('x-mybike-weather-job');
+  if (scheduleToken) {
+    if (scheduleToken.length > 100) return reply({ error: 'auth' }, 401);
+    const { data: allowed, error } = await admin.rpc('mybike_verify_weather_job', { candidate: scheduleToken });
+    if (error || allowed !== true) return reply({ error: 'auth' }, 401);
+    try { return reply(await sendWeatherReminders()); }
+    catch { return reply({ error: 'unavailable' }, 503); }
+  }
   const authorization = request.headers.get('authorization') ?? '';
   if (!authorization.startsWith('Bearer ')) return reply({ error: 'auth' }, 401);
   try {
@@ -49,6 +128,33 @@ Deno.serve(async request => {
     if (raw.length > 6000) return reply({ error: 'input' }, 400);
     const body = JSON.parse(raw);
     if (!body || typeof body !== 'object') return reply({ error: 'input' }, 400);
+    if (['weather-status', 'weather-subscribe', 'weather-unsubscribe'].includes(body.action)) {
+      const endpoint = body.endpoint;
+      if (body.action === 'weather-status') {
+        if (!endpointIsSupported(endpoint)) return reply({ publicKey: (await keys()).public_key, enabled: false });
+        const { data, error } = await admin.from(weatherTable).select('id')
+          .eq('user_id', user.id).eq('endpoint', endpoint).maybeSingle();
+        if (error) throw error;
+        return reply({ publicKey: (await keys()).public_key, enabled: Boolean(data) });
+      }
+      if (!endpointIsSupported(endpoint)) return reply({ error: 'unsupported-endpoint' }, 400);
+      if (body.action === 'weather-unsubscribe') {
+        const { error } = await admin.from(weatherTable).delete().eq('user_id', user.id).eq('endpoint', endpoint);
+        if (error) throw error;
+      } else {
+        const { p256dh, auth, latitude, longitude } = body;
+        if (!/^[\w-]{87}$/.test(p256dh ?? '') || !/^[\w-]{22}$/.test(auth ?? '') ||
+            !Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
+          return reply({ error: 'input' }, 400);
+        }
+        const { error } = await admin.from(weatherTable).upsert({
+          user_id: user.id, endpoint, p256dh, auth,
+          latitude: Math.round(latitude * 10) / 10, longitude: Math.round(longitude * 10) / 10,
+        }, { onConflict: 'user_id,endpoint' });
+        if (error) throw error;
+      }
+      return reply({ ok: true });
+    }
     const room = body.room;
     if (typeof room !== 'string' || room.length > 120 || !(room === 'general' || room.startsWith('region:') || (room.startsWith('room:') && uuid.test(room.slice(5))))) return reply({ error: 'room' }, 400);
     const scoped = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!, {
