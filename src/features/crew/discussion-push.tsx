@@ -89,10 +89,8 @@ export function DiscussionPush({ room, onEnabled }: { room: string; onEnabled?: 
       if (error instanceof PushSessionError) {
         toast.error(error.message, {
           duration: 10000,
-          action: { label: 'Se reconnecter', onClick: () => {
-            void supabase.auth.signOut({ scope: 'local' }).then(({ error }) => {
-              if (error) toast.error('Impossible de fermer cette session. Réessaie depuis les paramètres.');
-            }).catch(() => toast.error('Impossible de fermer cette session.'));
+          action: { label: 'Relancer MYbike', onClick: () => {
+            window.location.reload();
           } },
         });
       } else toast.error(error instanceof Error ? error.message : 'Impossible de modifier les notifications.');

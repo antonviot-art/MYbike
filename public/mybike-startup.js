@@ -1,4 +1,4 @@
-const cacheName = 'mybike-startup-v12';
+const cacheName = 'mybike-startup-v13';
 const homeSnapshot = '/__mybike_cached_home';
 let preparingHome;
 

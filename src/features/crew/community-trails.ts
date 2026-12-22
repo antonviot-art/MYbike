@@ -2,9 +2,9 @@ import { metersBetween, metersFromRoute, type TrackPoint } from './tracks';
 
 export type TrailBounds = [south: number, west: number, north: number, east: number];
 
-export async function loadMappedWays(bounds: TrailBounds, signal: AbortSignal): Promise<TrackPoint[][] | undefined> {
+async function requestMappedWays(endpoint: string, bounds: TrailBounds, signal: AbortSignal): Promise<TrackPoint[][] | undefined> {
   const query = '[out:json][timeout:8];way["highway"](' + bounds.join(',') + ');out count;out geom(' + bounds.join(',') + ') 2001;';
-  const response = await fetch('https://ovp.dresel.systems/api/interpreter?' + new URLSearchParams({ data: query }), { signal });
+  const response = await fetch(endpoint + '?' + new URLSearchParams({ data: query }), { signal });
   if (!response.ok) return;
   const result = await response.json() as { remark?: string; elements?: { type: string; tags?: { ways?: string }; geometry?: ({ lat: number; lon: number } | null)[] }[] };
   const count = Number(result.elements?.find(item => item.type === 'count')?.tags?.ways);
@@ -17,6 +17,23 @@ export async function loadMappedWays(bounds: TrailBounds, signal: AbortSignal): 
     }
     return segments.filter(segment => segment.length > 1);
   });
+}
+
+export async function loadMappedWays(bounds: TrailBounds, signal: AbortSignal): Promise<TrackPoint[][] | undefined> {
+  const endpoints = ['https://ovp.dresel.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+  for (const endpoint of endpoints) {
+    if (signal.aborted) return;
+    const request = new AbortController();
+    const abort = () => request.abort();
+    signal.addEventListener('abort', abort, { once: true });
+    const timer = setTimeout(abort, 9000);
+    const ways = await requestMappedWays(endpoint, bounds, request.signal).catch(() => undefined).finally(() => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', abort);
+    });
+    if (ways) return ways;
+  }
+  return undefined;
 }
 
 export function unmappedTrails<T extends { segments: TrackPoint[][] }>(paths: T[], mapped: TrackPoint[][], bounds: TrailBounds): T[] {

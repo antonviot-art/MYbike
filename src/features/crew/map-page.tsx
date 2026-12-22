@@ -139,15 +139,29 @@ export function MapPage({ loop = false, circuitId, plan = false }: { loop?: bool
   })).filter(path => path.segments.length), [records]);
   const trailLat = Math.round(viewport.lat * 200) / 200;
   const trailLng = Math.round(viewport.lng * 200) / 200;
-  const showTrails = locating && category === 'all' && viewport.zoom >= 15 && trailCandidates.length > 0;
+  const showTrails = locating && category === 'all' && viewport.zoom >= 14 && trailCandidates.length > 0;
+  const trailCache = useRef(new Map<string, { bounds: TrailBounds; ways: Point[][] }>());
+  const [trailUnavailable, setTrailUnavailable] = useState(false);
   const [trailMap, setTrailMap] = useState<{ bounds: TrailBounds; ways: Point[][] }>();
   useEffect(() => {
     if (!showTrails) return;
     const controller = new AbortController();
-    const bounds: TrailBounds = [trailLat - 0.014, trailLng - 0.022, trailLat + 0.014, trailLng + 0.022];
+    const key = trailLat + ':' + trailLng;
+    setTrailUnavailable(false);
+    const cached = trailCache.current.get(key);
+    if (cached) { setTrailMap(cached); return; }
+    const bounds: TrailBounds = [trailLat - 0.01, trailLng - 0.016, trailLat + 0.01, trailLng + 0.016];
     const timer = window.setTimeout(() => {
       void loadMappedWays(bounds, controller.signal).then(ways => {
-        if (ways && !controller.signal.aborted) setTrailMap({ bounds, ways });
+        if (controller.signal.aborted) return;
+        if (!ways) { setTrailUnavailable(true); return; }
+        const next = { bounds, ways };
+        trailCache.current.set(key, next);
+        if (trailCache.current.size > 25) {
+          const oldest = trailCache.current.keys().next().value;
+          if (oldest) trailCache.current.delete(oldest);
+        }
+        setTrailMap(next);
       }).catch(() => {});
     }, 350);
     return () => { window.clearTimeout(timer); controller.abort(); };
@@ -482,7 +496,8 @@ export function MapPage({ loop = false, circuitId, plan = false }: { loop?: bool
           {suggested && <span className="map-place-status">{suggested.km.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} km · {Math.max(1, Math.round(suggested.seconds / 60))} min</span>}
         </div>}
         {!locating && routeError && !routeOpen && <p className="map-status" role="alert">{routeError}</p>}
-        {(mode || locating && (sharing || sharedRoutes.length > 0 && category !== 'location')) && <div className="map-status">
+        {(showTrails && trailUnavailable || mode || locating && (sharing || sharedRoutes.length > 0 && category !== 'location')) && <div className="map-status">
+          {showTrails && trailUnavailable && <p role="status">Les pointill&eacute;s bleus sont momentan&eacute;ment indisponibles dans cette zone.</p>}
           {locating && sharing && <p role="status">{locationStatus === 'live' ? 'Position partagée avec les membres connectés.'
             : locationStatus === 'denied' ? 'Autorise la localisation pour MYbike dans les réglages du navigateur.'
             : locationStatus === 'unavailable' ? 'Localisation indisponible sur cet appareil.'

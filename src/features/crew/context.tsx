@@ -72,11 +72,39 @@ export function CrewProvider({children}:{children:ReactNode}) {
    localStorage.setItem(privateKey, JSON.stringify(items));
    setPrivateRoutes({ key: privateKey, items });
  }
+ const [live, setLive] = useState<{ userId: string; items: CrewRecord[] }>();
+ useEffect(() => {
+   if (!userId) return;
+   let active = true;
+   let inFlight = false;
+   const viewerId = userId;
+   async function loadPositions() {
+     if (!active || document.hidden || inFlight) return;
+     inFlight = true;
+     try {
+       const { data, error } = await supabase.from('group_records').select('id,kind,payload,author_id')
+         .eq('kind', 'live-position').gt('payload->>expires', String(Date.now()));
+       if (active && !error) setLive({ userId: viewerId, items: data as CrewRecord[] });
+     } finally { inFlight = false; }
+   }
+   const syncPositions = () => { void loadPositions().catch(() => {}); };
+   syncPositions();
+   const timer = window.setInterval(syncPositions, 12000);
+   document.addEventListener('visibilitychange', syncPositions);
+   window.addEventListener('online', syncPositions);
+   return () => {
+     active = false;
+     window.clearInterval(timer);
+     document.removeEventListener('visibilitychange', syncPositions);
+     window.removeEventListener('online', syncPositions);
+   };
+ }, [userId]);
+ const liveRecords = live && live.userId === userId ? live.items : emptyRecords;
  const communityRecords = userId ? (cloud?.userId === userId ? cloud.items : emptyRecords) : demo;
- const records = useMemo(() => [...communityRecords, ...localRoutes], [communityRecords, localRoutes]);
+ const records = useMemo(() => [...communityRecords, ...localRoutes, ...liveRecords], [communityRecords, localRoutes, liveRecords]);
  const refresh = useCallback(async () => {
    if (!userId) return;
-   const { data, error } = await supabase.from('group_records').select('id,kind,payload,author_id').order('created_at').order('id');
+   const { data, error } = await supabase.from('group_records').select('id,kind,payload,author_id').neq('kind','live-position').order('created_at').order('id');
    if (error) throw error;
    setCloud({ userId, items: (data ?? []) as CrewRecord[] });
  }, [userId]);
@@ -90,7 +118,10 @@ export function CrewProvider({children}:{children:ReactNode}) {
    supabase.from('profiles').select('display_name').eq('id', userId).single()
      .then(({ data }) => { if (active) setName(data?.display_name ?? 'Pilote'); });
    const channel = supabase.channel('crew-' + crypto.randomUUID())
-     .on('postgres_changes', { event: '*', schema: 'public', table: 'group_records' }, sync).subscribe();
+     .on('postgres_changes', { event: '*', schema: 'public', table: 'group_records' }, event => {
+       if (event.new && 'kind' in event.new && event.new['kind'] === 'live-position') return;
+       sync();
+     }).subscribe();
    return () => { active = false; void supabase.removeChannel(channel); };
  }, [userId, refresh]);
 

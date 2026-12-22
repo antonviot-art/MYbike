@@ -31,16 +31,17 @@ export function useLiveLocation(userId: string | undefined, name: string, enable
     let writing = false;
     let watch: number | undefined;
     let generation = 0;
-    const options = { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 };
+    const options = { enableHighAccuracy: true, maximumAge: 5000, timeout: 12000 };
+    const quickOptions = { enableHighAccuracy: false, maximumAge: 20000, timeout: 8000 };
 
     async function remove(id: string) {
       await supabase.from('group_records').delete().eq('id', id).eq('author_id', authorId);
     }
 
     async function publish(position: GeolocationPosition, current: number) {
-      if (!active || current !== generation || document.hidden || writing || Date.now() - position.timestamp > 15000) return;
+      if (!active || current !== generation || document.hidden || writing || Date.now() - position.timestamp > 25000) return;
       writing = true;
-      const payload = { lat: position.coords.latitude, lng: position.coords.longitude, label: name, expires: Date.now() + 45000 };
+      const payload = { lat: position.coords.latitude, lng: position.coords.longitude, label: name, expires: Date.now() + 75000 };
       try {
         if (recordId) {
           const { data, error } = await supabase.from('group_records').update({ payload }).eq('id', recordId)
@@ -70,7 +71,7 @@ export function useLiveLocation(userId: string | undefined, name: string, enable
       if (document.hidden) return;
       const current = generation;
       navigator.geolocation.getCurrentPosition(value => { void publish(value, current); },
-        error => onFailure(error, current), options);
+        error => onFailure(error, current), quickOptions);
     }
 
     function resume() {
@@ -80,8 +81,9 @@ export function useLiveLocation(userId: string | undefined, name: string, enable
       if (document.hidden) return;
       setStatus('waiting');
       const current = generation;
+      probe();
       watch = navigator.geolocation.watchPosition(value => { void publish(value, current); },
-        error => onFailure(error, current), options);
+        error => { if (error.code === 1) onFailure(error, current); }, options);
     }
 
     resume();
